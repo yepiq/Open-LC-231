@@ -11,14 +11,12 @@ from esphome.const import (
     DEVICE_CLASS_POWER_FACTOR,
     DEVICE_CLASS_PROBLEM,
     DEVICE_CLASS_RUNNING,
-    DEVICE_CLASS_TEMPERATURE,
     DEVICE_CLASS_TIMESTAMP,
     DEVICE_CLASS_VOLTAGE,
     ENTITY_CATEGORY_DIAGNOSTIC,
     STATE_CLASS_MEASUREMENT,
     STATE_CLASS_TOTAL_INCREASING,
     UNIT_AMPERE,
-    UNIT_CELSIUS,
     UNIT_EMPTY,
     UNIT_HOUR,
     UNIT_METER,
@@ -114,18 +112,33 @@ BASE_SENSORS = {
         DEVICE_CLASS_VOLTAGE,
         entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
     ),
-    "unidentified_temperature": measurement_schema(
-        UNIT_CELSIUS,
-        2,
-        DEVICE_CLASS_TEMPERATURE,
-        entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-    ),
-    "pump_1_temperature": measurement_schema(
-        UNIT_CELSIUS, 2, DEVICE_CLASS_TEMPERATURE
-    ),
-    "pump_2_temperature": measurement_schema(
-        UNIT_CELSIUS, 2, DEVICE_CLASS_TEMPERATURE
-    ),
+    "system_energy": sensor.sensor_schema(kind=sensor.ENERGY_KWH),
+    "pump_1_energy": sensor.sensor_schema(kind=sensor.ENERGY_KWH),
+    "pump_2_energy": sensor.sensor_schema(kind=sensor.ENERGY_KWH),
+    "dry_running_level": diagnostic_setting_schema(UNIT_METER, 3, DEVICE_CLASS_DISTANCE),
+    "pump_1_stop_level": diagnostic_setting_schema(UNIT_METER, 3, DEVICE_CLASS_DISTANCE),
+    "pump_1_start_level": diagnostic_setting_schema(UNIT_METER, 3, DEVICE_CLASS_DISTANCE),
+    "pump_2_start_level": diagnostic_setting_schema(UNIT_METER, 3, DEVICE_CLASS_DISTANCE),
+    "high_level": diagnostic_setting_schema(UNIT_METER, 3, DEVICE_CLASS_DISTANCE),
+    "pump_2_stop_candidate": diagnostic_setting_schema(UNIT_METER, 3, DEVICE_CLASS_DISTANCE),
+    "cio1_minimum": diagnostic_setting_schema(UNIT_METER, 3, DEVICE_CLASS_DISTANCE),
+    "cio1_maximum": diagnostic_setting_schema(UNIT_METER, 3, DEVICE_CLASS_DISTANCE),
+    "cio1_maximum_candidate": diagnostic_setting_schema(UNIT_METER, 3, DEVICE_CLASS_DISTANCE),
+    "limit_1_level_candidate": diagnostic_setting_schema(UNIT_METER, 3, DEVICE_CLASS_DISTANCE),
+    "limit_2_level_candidate": diagnostic_setting_schema(UNIT_METER, 3, DEVICE_CLASS_DISTANCE),
+    "shared_counter": diagnostic_setting_schema(UNIT_EMPTY, 0),
+    "rtc_byte_8": diagnostic_setting_schema(UNIT_EMPTY, 0),
+    "rtc_byte_11": diagnostic_setting_schema(UNIT_EMPTY, 0),
+    "rtc_sync_byte_9": diagnostic_setting_schema(UNIT_EMPTY, 0),
+    "rtc_centiseconds_candidate": diagnostic_setting_schema(UNIT_EMPTY, 0),
+    "pump_1_nominal_current": diagnostic_setting_schema(UNIT_AMPERE, 2, DEVICE_CLASS_CURRENT),
+    "pump_2_nominal_current": diagnostic_setting_schema(UNIT_AMPERE, 2, DEVICE_CLASS_CURRENT),
+    "pump_1_trip_class": diagnostic_setting_schema(UNIT_EMPTY, 0),
+    "pump_2_trip_class": diagnostic_setting_schema(UNIT_EMPTY, 0),
+    "pump_1_service_hours_candidate": diagnostic_setting_schema(UNIT_HOUR, 0, DEVICE_CLASS_DURATION),
+    "pump_2_service_hours_candidate": diagnostic_setting_schema(UNIT_HOUR, 0, DEVICE_CLASS_DURATION),
+    "pump_1_service_minutes_candidate": diagnostic_setting_schema(UNIT_MINUTE, 0, DEVICE_CLASS_DURATION),
+    "pump_2_service_minutes_candidate": diagnostic_setting_schema(UNIT_MINUTE, 0, DEVICE_CLASS_DURATION),
     "high_level_after_run_time": diagnostic_setting_schema(
         UNIT_SECOND, 0, DEVICE_CLASS_DURATION
     ),
@@ -161,6 +174,24 @@ BASE_SENSORS = {
         accuracy_decimals=0,
         entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
     ),
+    "unit_address": diagnostic_setting_schema(UNIT_EMPTY, 0),
+    "unit_family": diagnostic_setting_schema(UNIT_EMPTY, 0),
+    "unit_type": diagnostic_setting_schema(UNIT_EMPTY, 0),
+    "unit_version": diagnostic_setting_schema(UNIT_EMPTY, 0),
+    "production_year": diagnostic_setting_schema(UNIT_EMPTY, 0),
+    "production_week": diagnostic_setting_schema(UNIT_EMPTY, 0),
+    "system_power": measurement_schema(UNIT_WATT, 1, DEVICE_CLASS_POWER),
+    "system_power_candidate": diagnostic_setting_schema(UNIT_WATT, 1, DEVICE_CLASS_POWER),
+    "runtime_difference": diagnostic_setting_schema(UNIT_MINUTE, 1),
+    "fault_warning": diagnostic_setting_schema(UNIT_EMPTY, 0),
+    "fault_alarm": diagnostic_setting_schema(UNIT_EMPTY, 0),
+    "fault_priority": diagnostic_setting_schema(UNIT_EMPTY, 0),
+    "latest_event_id": diagnostic_setting_schema(UNIT_EMPTY, 0),
+    "alarm_occurrences": counter_schema(total=True),
+    "warning_occurrences": counter_schema(total=True),
+    "history_gaps": counter_schema(total=True),
+    "panel_lock_mode": diagnostic_setting_schema(UNIT_EMPTY, 0),
+    "pin_mode": diagnostic_setting_schema(UNIT_EMPTY, 0),
 }
 
 PUMP_SENSOR_METRICS = {
@@ -198,6 +229,10 @@ PUMP_SENSOR_METRICS = {
         DEVICE_CLASS_POWER,
         entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
     ),
+    "power_candidate": diagnostic_setting_schema(UNIT_WATT, 1, DEVICE_CLASS_POWER),
+    "average_cycle_duration": diagnostic_setting_schema(UNIT_SECOND, 1, DEVICE_CLASS_DURATION),
+    "average_run_power": diagnostic_setting_schema(UNIT_WATT, 1, DEVICE_CLASS_POWER),
+    "energy_per_start": diagnostic_setting_schema("Wh", 2),
 }
 
 BINARY_SENSORS = {
@@ -224,6 +259,16 @@ BINARY_SENSORS = {
     "run_and_pause_enabled": binary_sensor.binary_sensor_schema(
         entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
     ),
+    **{
+        key: binary_sensor.binary_sensor_schema(entity_category=ENTITY_CATEGORY_DIAGNOSTIC)
+        for key in (
+            "rtc_weekday_candidate",
+            "service_enabled_candidate",
+        )
+    },
+    "monitoring_available": binary_sensor.binary_sensor_schema(device_class=DEVICE_CLASS_CONNECTIVITY, entity_category=ENTITY_CATEGORY_DIAGNOSTIC),
+    "panel_locked": binary_sensor.binary_sensor_schema(entity_category=ENTITY_CATEGORY_DIAGNOSTIC),
+    "dst_active": binary_sensor.binary_sensor_schema(entity_category=ENTITY_CATEGORY_DIAGNOSTIC),
 }
 
 TEXT_SENSORS = {
@@ -311,6 +356,47 @@ TEXT_SENSORS = {
             "5e0004",
         )
     },
+    **{
+        key: text_sensor.text_sensor_schema(entity_category=ENTITY_CATEGORY_DIAGNOSTIC)
+        for key in (
+            "rtc_weekday_evidence",
+            "rtc_raw",
+            "dst_raw",
+            "evidence_checks",
+            "last_counterexample",
+            "energy_raw",
+            "level_control_suffix_raw",
+            "level_status_raw",
+            "service_config_raw",
+            "service_status_raw",
+            "motor_1_raw",
+            "motor_2_raw",
+            "cio1_config_raw",
+            "terminal_states_raw",
+            "mains_config_raw",
+            "clock_setting_raw",
+            "event_metadata_raw",
+            "alarm_settings_raw",
+            "live_1_extra_raw",
+            "live_2_extra_raw",
+            "power_factor_1_raw",
+            "power_factor_2_raw",
+            "other_electrical_raw",
+        )
+    },
+    "season": text_sensor.text_sensor_schema(entity_category=ENTITY_CATEGORY_DIAGNOSTIC),
+    "fault_summary": text_sensor.text_sensor_schema(entity_category=ENTITY_CATEGORY_DIAGNOSTIC),
+    "history_status": text_sensor.text_sensor_schema(entity_category=ENTITY_CATEGORY_DIAGNOSTIC),
+    "controller_event": text_sensor.text_sensor_schema(entity_category=ENTITY_CATEGORY_DIAGNOSTIC),
+    "event_page_1": text_sensor.text_sensor_schema(entity_category=ENTITY_CATEGORY_DIAGNOSTIC),
+    "event_page_2": text_sensor.text_sensor_schema(entity_category=ENTITY_CATEGORY_DIAGNOSTIC),
+    "event_page_3": text_sensor.text_sensor_schema(entity_category=ENTITY_CATEGORY_DIAGNOSTIC),
+    "event_page_4": text_sensor.text_sensor_schema(entity_category=ENTITY_CATEGORY_DIAGNOSTIC),
+    "event_page_5": text_sensor.text_sensor_schema(entity_category=ENTITY_CATEGORY_DIAGNOSTIC),
+    "event_page_6": text_sensor.text_sensor_schema(entity_category=ENTITY_CATEGORY_DIAGNOSTIC),
+    "event_page_7": text_sensor.text_sensor_schema(entity_category=ENTITY_CATEGORY_DIAGNOSTIC),
+    "event_page_8": text_sensor.text_sensor_schema(entity_category=ENTITY_CATEGORY_DIAGNOSTIC),
+    "run_power_evidence": text_sensor.text_sensor_schema(entity_category=ENTITY_CATEGORY_DIAGNOSTIC),
 }
 
 

@@ -15,7 +15,9 @@ int main() {
     assert(polls.next(start).value().id == request.id);
   for (const auto &request : REGULAR_REQUESTS)
     assert(polls.next(start).value().id == request.id);
-  assert(polls.next(start).value().id == 0x5827D7);
+  for (const auto &request : SLOW_REQUESTS)
+    assert(polls.next(start).value().id == request.id);
+  assert(SLOW_REQUESTS[std::size(SLOW_REQUESTS) - 1].id == 0x5827D7);
   polls.start_history();
   assert(polls.next(start + 1999).value().id == HISTORY_FIRST);
   for (const auto &request : FAST_REQUESTS)
@@ -29,7 +31,8 @@ int main() {
   for (int i = 0; i < 80; i++) {
     auto request = polls.next(start + 30000);
     assert(request);
-    if (request->kind == RequestKind::EVENT_SCAN_COMPLETE) {
+    if (request->kind == RequestKind::VERIFY_HISTORY) {
+      assert(request->id == 0x5827D7);
       finished = true;
       break;
     }

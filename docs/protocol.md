@@ -24,7 +24,7 @@ bytes and must not be silently discarded or guessed.
 
 - Offsets are zero-based and relative to the object's data bytes, after the
   Class `0x0A` response envelope.
-- Multi-byte integers and IEEE-754 `float32` values are big-endian.
+- Multi-byte integers and IEEE-754 `float32` and `float64` values are big-endian.
 - `u8`, `u16`, and `u32` mean unsigned integers of 1, 2, and 4 bytes.
 - Object IDs are written as six hexadecimal digits. The first byte is the data
   ID and the final two bytes are the SubID.
@@ -266,7 +266,7 @@ Read requests use this APDU:
 | APDU field | Meaning |
 | --- | --- |
 | `0x0A` | Data-object class |
-| `0x03` | Read operation |
+| `0x03` | GET with three data bytes |
 | next 3 bytes | Object ID |
 
 Complete request template:
@@ -293,23 +293,25 @@ payload length:
 0a <payload_len> <payload...>
 ```
 
-The byte after `0x0A` is a payload length, not a page number. For example,
-`0a 23` introduces 35 payload bytes.
+The low six bits following the class give the byte count. The upper two
+bits select the operation on requests and carry the acknowledgement on
+replies. For example, `0a 23` acknowledges success with 35 payload bytes.
 
-Most mapped objects use this seven-byte payload envelope:
+The [GENIbus Class 10 description](https://github.com/83noit/grundfos-ble/blob/main/docs/protocol.md)
+gives the following seven-byte envelope, consistent with the LC-231 frames.
 
 ```text
-offset  size  field                       status
-0       1     constant 00                 Confirmed value; meaning Unknown
-1       2     object type                 Confirmed
-3       1     object version              Confirmed
-4       2     constant 0000               Confirmed value; meaning Unknown
-6       1     object data length          Confirmed
-7       n     object data                 Confirmed structural position
+offset  size  field
+0       1     Class 10 status, 0 for successful reads
+1       2     object type
+3       1     object version
+4       3     big-endian data length (u24)
+7       n     object data
 ```
 
-The data-length byte equals the number of bytes after the envelope. The Class
-payload length equals `7 + data_length`.
+For the supported single-frame objects, the top two size bytes are zero
+and the class payload length is `7 + data_length`. The segmented product
+bundle below declares its full size in the first reply.
 
 The reply does not repeat the requested object ID. A client must therefore:
 
@@ -323,17 +325,20 @@ explicitly below and must not be matched by timing alone.
 
 ### Non-success Responses
 
-Two short response forms return no normal object envelope:
+The two observed short replies match the acknowledgement model in the
+[ALPHA HWR protocol findings](https://github.com/eman/alpha-hwr/blob/main/docs/protocol/bench_findings.md)
+and [its APDU notes](https://github.com/eman/alpha-hwr/blob/main/CHANGELOG.md).
 
-- APDU `0a 01 04`;
-- APDU prefix `0a 81`; Object 77 reads returned `0a 81 4d`.
+| Reply | Interpretation |
+| --- | --- |
+| `0a 81 4d` | Unknown data item. The low six bits give length 1 and `4d` identifies the unsupported data ID. |
+| `0a 01 04` | Acknowledged request with object status 4, operation failed. |
 
-Their exact meanings are **Unknown** because no LC-231 error-code definition
-has been found. Clients must preserve them as unclassified negative responses,
-not decode them as object data. The `0a 81 4d` form is returned for Object 77
-SubIDs 0-2; the apparent data-ID echo does not establish the error code's
-meaning. The `0a 01 04` form is a repeatable non-success or no-data response,
-but its numeric error name remains **Unknown**.
+The related protocol also uses `0a 01 02` for a busy device. That status
+remains a **Hypothesis** on the LC-231.
+
+The receiver distinguishes these replies from timeouts. Neither a negative
+reply nor an incomplete response can establish a clear alarm state.
 
 ## Class 0x07 String Reads
 
@@ -415,7 +420,7 @@ continuation 2, service address:   27 07 e7 f8 0a 03 59 00 11 8b bd
 The corresponding reply APDUs are:
 
 ```text
-0a 35 00 0105 03 0000 7b <46 data bytes>
+0a 35 00 0105 03 00007b <46 data bytes>
 0a 35 00 <52 data bytes>
 0a 1a 00 <25 data bytes>
 ```
@@ -449,15 +454,27 @@ application-level preamble.
 
 ```text
 offset  size      meaning
-0       10        unidentified binary header
+0       1         GENI unit address
+1       1         production year within century
+2       1         production week
+3       1         unit family
+4       1         unit type
+5       1         unit version
+6       4         serial number, u32
 10      variable  six big-endian u16-length-prefixed, NUL-terminated strings
 end     1         unidentified trailing byte; value 00
 ```
 
-The length of each string includes its terminating NUL. The first three strings
-are product type, application software version, and product number. Later
-string fields and the binary header must remain neutrally numbered until their
-roles are established.
+The header is **Confirmed** for the observed product. Byte 0 matches the
+service address and Class `0x04` selector `0x2E`. Format bytes 1 and 2 as two
+decimal digits each to reproduce Class `0x07` string `0x0A`. Consumers assume
+the 2000s for the four-digit year. Bytes 3–5 reproduce Class `0x02` selectors
+`0x94`–`0x96`. Render the serial as eight decimal digits including leading
+zeros to match string `0x09`.
+
+The length of each string includes its terminating NUL. The first three
+strings are product type, application software version and product number.
+The remaining string meanings are **Unknown**. Treat the bundle as private.
 
 ## Grouped Data-Item Reads
 
@@ -472,8 +489,13 @@ objects.
 ```
 
 The low six bits of `control_and_count` give the number of one-byte selector
-IDs. The high two bits are control flags. Known flag values are `0x00` and
-`0xC0`. A single APDU can concatenate groups from several classes.
+IDs. The high two bits select GET (`0x00`) or INFO (`0xC0`) in the observed
+requests. A single APDU can concatenate groups from several classes.
+
+INFO returns descriptors. For example, `0e c1 1e` returns `83 6c 00 00`.
+The unit index `0x6C` (108) agrees with the Unix-time index in section 9.7
+of the LC Modbus profile. Only a GET for this selector yields a clock value.
+The Modbus scaling feature itself is restricted to the LC 2X2.
 
 **Confirmed reply-group structure:**
 
@@ -549,15 +571,15 @@ signature.
 | `520c00` | `0x00F5` | 2 | 21 | Two measurements **Confirmed**; remainder **Unknown** | CIO1 analog level-input status |
 | `520c01`-`520c07` | `0x00D3` | 1 | 1 | Zero/inactive state **Confirmed** | Other terminal logic states |
 | `5a0003` | `0x0109` | 1 | 13 | Some fields **Confirmed**; remainder **Unknown** | Water level and pump state |
-| `5d0000` | `0x00F7` | 1 | 12 | Some fields **Confirmed**; one field **Unknown** | Controller runtime counters |
-| `5d0001` | `0x00F8` | 2 | 28 | Some fields **Confirmed**; one field **Unknown** | Pump 1 aggregate counters |
-| `5d0002` | `0x00F8` | 2 | 28 | Some fields **Confirmed**; one field **Unknown** | Pump 2 aggregate counters |
+| `5d0000` | `0x00F7` | 1 | 12 | Runtime **Confirmed**, power-ups **Hypothesis** | Controller runtime counters |
+| `5d0001` | `0x00F8` | 2 | 28 | All except power-ups **Confirmed** | Pump 1 aggregate counters |
+| `5d0002` | `0x00F8` | 2 | 28 | All except power-ups **Confirmed** | Pump 2 aggregate counters |
 | `5d0051` | `0x0160` | 1 | 12 | **Confirmed** | Pump 1 today/yesterday counters |
 | `5d0052` | `0x0160` | 1 | 12 | **Confirmed** | Pump 2 today/yesterday counters |
-| `5d0093` | `0x0314` | 3 | 13 | Some fields **Confirmed**; remainder **Unknown** | Mains-voltage status |
+| `5d0093` | `0x0314` | 3 | 13 | **Confirmed** for mains code 3 | Mains-voltage status |
 | `5d00d3` | `0x0311` | 3 | 12 | **Confirmed** | Pump 1 last-run electrical values |
 | `5d00d4` | `0x0311` | 3 | 12 | **Confirmed** | Pump 2 last-run electrical values |
-| `570001` | `0x00E8` | 1 | 38 | Two fields **Confirmed**; one field **Unknown** | Pump temperatures and one unidentified temperature |
+| `570001` | `0x00E8` | 1 | 38 | Energy **Confirmed**, power and count **Hypotheses** | Cumulative system and pump energy |
 | `570045` | `0x0100` | 2 | 41 | Some fields **Confirmed**; remainder **Unknown** | Pump 1 live electrical values |
 | `570047` | `0x0268` | 1 | 8 | One field **Confirmed**; remainder **Unknown** | Pump 1 live power factor |
 | `570085` | `0x0100` | 2 | 41 | Some fields **Confirmed**; remainder **Unknown** | Pump 2 live electrical values |
@@ -612,12 +634,22 @@ This record reports the CIO1 analog-input status:
 
 ```text
 offset  size  type     meaning                         status
-0       8     bytes    unidentified                    Unknown
-8       4     float32  unidentified                    Unknown
+0       4     bytes    assignment or unit codes        Unknown
+4       4     float32  configured minimum, metres      Hypothesis
+8       4     float32  configured maximum, metres      Hypothesis
 12      4     float32  measured level, metres          Confirmed
 16      4     float32  analog input current, mA        Confirmed
 20      1     u8       unidentified                    Unknown
 ```
+
+Bytes 0–11 match bytes 2–13 of `520800`, including the configured range.
+This supports the two range interpretations. An input with a different scale,
+especially a nonzero minimum, would help distinguish them from constants.
+
+With a 4–20 mA input scaled to 0–5 m, the expected level in metres is
+`(mA − 4) × 5 / 16`. The measured level here and in `5a0003` changes in
+3.125 mm steps, equivalent to 0.01 mA. The readings are sequential and
+can differ while the level changes. Other ranges may have different steps.
 
 ### `520c01`-`520c07`: Terminal Logic States
 
@@ -636,14 +668,42 @@ The remaining terminal-status objects are one-byte logic states:
 The value `00` means inactive. The nonzero encoding is **Unknown**, so clients
 must retain the raw byte in addition to any Boolean view.
 
+### `520400`–`520407`: Possible Terminal Descriptors
+
+The eight records have type `0x00D1`, version 1 and 45 data bytes each.
+The `u16` at offset 0 and `u8` at offset 4 both match the final byte of
+the requested object ID. Bytes 5 and 6 form pairs in the same order as
+the `5208xx` assignments and `520cxx` status records.
+
+| Objects | Byte 5 | Byte 6 | Candidate terminals |
+| --- | --- | --- | --- |
+| `520400`, `520401` | 0 | 0, 1 | CIO1, CIO2 |
+| `520402`, `520403` | 2 | 0, 1 | DI1, DI2 |
+| `520404`, `520405` | 5 | 0, 1 | Relay 1, Relay 2 |
+| `520406`, `520407` | 4 | 0, 1 | DIO1, DIO2 |
+
+**Hypothesis** — byte 5 identifies the terminal type and byte 6 numbers
+channels within that type from zero. The Python client checks both indices
+and both candidate fields before labeling a terminal. Bytes 2–3 and 7–44
+remain **Unknown**.
+
 ### `5d0000`: Controller Runtime Counters
 
 ```text
 offset  size  type  meaning                                      status
-0       4     u32   unidentified shared controller counter       Unknown semantic; equality with pump records Confirmed
+0       4     u32   controller power-ups                         Hypothesis
 4       4     u32   controller total-on time, seconds             Confirmed
 8       4     u32   time with at least one pump running, seconds  Confirmed
 ```
+
+Offset 0 matches the `u32` at offset 20 in `5d0001` and `5d0002`.
+**Hypothesis** — this counts controller power-ups. It stays fixed as motor
+starts increase. The [ALPHA2 GO profile](https://github.com/83noit/grundfos-ble/blob/main/docs/protocol.md)
+and [SCALA1 notes](https://github.com/tatutsa888/gofree/blob/main/docs/protocol.md)
+identify the same offset in the 28-byte record as power-ups. A known supply
+interruption would distinguish physical power cycles from other resets.
+The three objects are read sequentially, so a change between reads could
+produce a transient difference.
 
 Offset 8 counts elapsed wall-clock time during which one or both pumps run. It
 does not sum overlapping Pump 1 and Pump 2 runtimes.
@@ -654,11 +714,17 @@ does not sum overlapping Pump 1 and Pump 2 runtimes.
 offset  size  type     meaning                         status
 0       4     float32  phase-to-neutral voltage, V     Confirmed
 4       4     float32  phase-to-phase voltage, V       Confirmed
-8       4     float32  unidentified voltage-like value Unknown
+8       4     float32  copy of phase-to-phase value     Confirmed for code 3
 12      1     u8       mains-connection code            Confirmed for code 3
 ```
 
 Code `3` means three phase with neutral. Other codes remain **Unknown**.
+For code `3` both fields at offsets 4 and 8 equal
+`float32(phase_to_neutral × float32(√3))` exactly across varying voltages.
+The equality is **Confirmed**. The controller appears to derive a single
+line-to-line estimate and repeat it. The two values cannot establish phase
+balance. The calculation inside the controller and the role of offset 8
+under other mains configurations remain **Unknown**.
 
 ### `580000` and `58000b`: Active Conditions
 
@@ -675,6 +741,10 @@ two data bytes `0000`.
 condition-code arrays, but the LC-231 nonzero encoding remains **Unknown**.
 Until it is confirmed, condition codes must remain numeric.
 
+The receiver treats any nonzero byte in a valid reply as a potential active
+condition. Only `0000` clears it. An unrecognized all-zero length, timeout
+or disconnect leaves the state unknown.
+
 ## Pump Counter Objects
 
 ### `5d0001` and `5d0002`: Aggregate Pump Counters
@@ -689,7 +759,7 @@ offset  size  type  meaning                               status
 8       4     u32   lifetime runtime, seconds              Confirmed
 12      4     u32   runtime in latest 24 hours, seconds    Confirmed
 16      4     u32   latest runtime, seconds                Confirmed
-20      4     u32   unidentified shared controller counter Unknown semantic; matches 5d0000 offset 0
+20      4     u32   controller power-ups                   Hypothesis, matches 5d0000 offset 0
 24      4     u32   controller total-on time, seconds      Confirmed
 ```
 
@@ -721,8 +791,9 @@ offset  size  type     meaning                   status
 36      5     bytes    unidentified trailing data Unknown
 ```
 
-Current and power become zero when the corresponding pump is stopped; voltage
-can remain present.
+Current and power become zero when the corresponding pump is stopped.
+Voltage can remain present. Each pump's `!` Electrical Extras diagnostic
+concatenates bytes 4–7 and 16–40 in that order.
 
 ### `570047` and `570087`: Live Power Factor
 
@@ -733,6 +804,12 @@ offset  size  type     meaning            status
 0       4     float32  live power factor  Confirmed
 4       4     bytes    unidentified       Unknown
 ```
+
+The trailing bytes have the value `7fffffff` in available samples.
+Their meaning is **Unknown**. With the observed three-phase connection,
+93 of 97 nonzero power-factor samples taken within 0.5 seconds of the
+electrical reading give `3 × V_LN × I × power_factor` within 2% of reported
+watts. The records are read separately. Use the reported power directly.
 
 ### `5d00d3` and `5d00d4`: Last-Run Electrical Values
 
@@ -751,21 +828,39 @@ values observed earlier in the same run. The controller's precise sampling or
 aggregation method is **Unknown**. They are not a substitute for the live
 `5700xx` objects.
 
-### `570001`: Temperature Measurements
+### `570001`: Cumulative Energy
 
 ```text
 offset  size  type     meaning                            status
-0       4     float32  unidentified temperature, degrees Unknown source
-4       14    bytes    unidentified                       Unknown
-18      4     float32  Pump 1 temperature, degrees       Confirmed
-22      8     bytes    unidentified                       Unknown
-30      4     float32  Pump 2 temperature, degrees       Confirmed
-34      4     bytes    unidentified                       Unknown
+0       8     float64  system energy, joules              Confirmed
+8       4     float32  system power, W                    Hypothesis
+12      2     u16      pump count                         Hypothesis
+14      4     float32  Pump 1 power, W                    Hypothesis
+18      8     float64  Pump 1 energy, joules              Confirmed
+26      4     float32  Pump 2 power, W                    Hypothesis
+30      8     float64  Pump 2 energy, joules              Confirmed
 ```
 
-The offset-30 value responds to Pump 2 operation. Its paired offset-18 channel
-is Pump 1. The offset-0 measurement is distinct and may represent the
-controller electronics or its environment.
+Read all eight bytes of each counter. The pump fields are unaligned.
+Divide by 3,600,000 for kWh. System energy agrees with Grundfos GO to
+three decimal places and equals the sum of the two pump readings. During
+single-pump operation the system and running pump increase by the same
+amount, consistent with power integrated over the run time. The `u16` at
+offset 12 is 2 on a two-pump installation. The [single-pump ALPHA HWR example](https://github.com/eman/esphome-alpha-hwr/blob/main/tests/test_telemetry_service.cpp)
+has the same type and version, a count of one and twelve fewer bytes.
+The [related decoder](https://github.com/eman/esphome-alpha-hwr/blob/main/components/alpha_hwr/telemetry_decoder.cpp)
+places system watts at offset 8. The repeated 12-byte structure suggests
+per-pump watts at offsets 14 and 26. The interpretation needs nonzero
+samples alongside live motor power. On this installation the motor powers
+fall on 4.375 W steps and the energy readings on 4.375 J steps. The internal
+accumulation interval is unknown.
+
+Both clients check that all three counters are finite, nonnegative and
+representable as `float32` kWh. They compare the sum in binary64 joules,
+allowing an absolute difference up to `1e-6 + 1e-12 × system_joules`.
+On failure they retain the raw data for inspection and withhold the kWh
+update. The receiver keeps its last accepted readings. Counter reset and
+rollover behavior are **Unknown**.
 
 ## Configuration Objects
 
@@ -844,8 +939,12 @@ offset  size  type     meaning                          status
 25      4     float32  high level, metres               Confirmed
 29      2     u16      high-level after-run, seconds    Confirmed
 31      2     u16      stop delay, seconds              Confirmed
-33      4     bytes    unidentified                     Unknown
+33      4     float32  Pump 2 stop level, metres        Hypothesis
 ```
+
+Offset 33 has been zero with a zero Pump 2 stop setting. The separate Pump 1
+stop field makes a second stop field plausible. Zero alone cannot establish
+the type or meaning. A nonzero setting on another installation would help.
 
 Signal-detection time is a documented LC-231 level-control setting, but its
 BLE object and field offset are **Unknown**.
@@ -943,10 +1042,23 @@ contain six finite `float32` values with **Unknown** meanings.
 all-zero 22-byte record represents the disabled state. The nonzero encoding
 and remaining field layout are **Unknown**.
 
-The adjacent `560069` and `56006a` status records both contain a `float32` at
-offset 13 that tracks the measured water level. Their pairing with Limit 1 and
-Limit 2 is a **Hypothesis** based on object adjacency and parallel structure.
-All other fields remain **Unknown**.
+The adjacent `560069` and `56006a` status records have type `0x00D9`,
+version 1 and 19 bytes each. Their pairing with Limit 1 and Limit 2 is a
+**Hypothesis** based on object adjacency and parallel structure.
+
+```text
+offset  size  type     meaning                            status
+0       1     u8       unidentified                       Unknown
+1       4     bytes    possible CIO1 assignment codes      Unknown
+5       4     float32  configured minimum, metres         Hypothesis
+9       4     float32  configured maximum, metres         Hypothesis
+13      4     float32  measured level, metres             Hypothesis
+17      2     bytes    unidentified                       Unknown
+```
+
+Bytes 1–12 of both match `520800` bytes 2–13, even with both limits disabled.
+Offset 13 tracks measured water level. The checks compare only the shared
+configuration bytes because separate reads can sample different levels.
 
 ### Motor Protection
 
@@ -961,9 +1073,9 @@ offset  size  type     meaning                    status
 9       6     bytes    unidentified               Unknown
 ```
 
-The parallel objects `570075` and `5700b5` contain the same three confirmed
-fields at offsets 4, 8, and 9 respectively. Their role relative to the first
-pair and all remaining bytes are unknown.
+In `570075` and `5700b5`, bytes 1–15 match the corresponding 15-byte base
+record in full. The three confirmed fields occur at offsets 4, 8 and 9.
+The extra byte at offset 0 and the purpose of the second pair are **Unknown**.
 
 ### Under- and Over-Voltage Detection
 
@@ -1012,12 +1124,33 @@ offset  size  type  meaning                         status
 7       1     u8    hundredths of a second          Confirmed
 8       1     u8    unidentified; observed as 0     Unknown
 9       1     u8    ISO weekday, Monday = 1         Confirmed
-10      1     u8    unidentified flag; observed 1   Unknown
-11      1     u8    time-setting mode: 0 manual, 1 auto Confirmed
+10      1     u8    Monday–Friday flag              Hypothesis
+11      1     u8    daylight-saving state           Hypothesis
 ```
 
-Byte 11 mirrors the automatic/manual selection in `5e0064`. The meaning of
-byte 10 remains **Unknown**.
+Byte 10 is consistent with `1` on Monday through Friday and `0` on Saturday
+and Sunday. Observations include Wednesday through Sunday and a change
+from `1` to `0` at Friday midnight. Monday and Tuesday remain unverified.
+Compute the weekday independently from bytes 0–3 to test both bytes 9
+and 10. Holiday handling is unknown.
+
+The [ALPHA HWR findings](https://github.com/eman/alpha-hwr/blob/e5549f140eda049b4f459bbd8d2eebdbaff8b7e3/docs/protocol/bench_findings.md#L478-L492)
+also associate type 322 with daylight-saving status.
+Byte 11 can be `2` while `5e0064` byte 0 is `1`. Use `5e0064` for the
+automatic/manual mode. The following candidate meanings agree with the
+observed schedule and date combinations.
+
+| Byte 11 | Predicted by `5e0066` and the local calendar date |
+| --- | --- |
+| `0` | Schedule disabled |
+| `1` | Schedule enabled, inside the daylight-saving interval |
+| `2` | Schedule enabled, outside the daylight-saving interval |
+
+The clients skip this comparison on both transition dates and when the
+enabled schedule is ambiguous or invalid. A change across a transition
+with clock mode held constant would test the interpretation. More examples
+with clock mode and schedule enabled independently would help separate
+their effects.
 
 ### `5e0064`: Clock Configuration
 
@@ -1037,7 +1170,9 @@ offset  size  type  meaning                              status
 ```
 
 The date/time fields are the timestamp included in the last clock-configuration
-transaction, whether the selected mode is automatic or manual.
+transaction, whether the selected mode is automatic or manual. Byte 8 varies
+within the range 0–99 at the same relative position as the hundredths in
+`5e0065`. The clients retain it separately from the whole-second timestamp.
 
 ### `5e0066`: Daylight-Saving Schedule
 
@@ -1079,6 +1214,28 @@ setting its local wall clock correctly. Distinct negative-offset timezones can
 therefore have the same `5e0067` value. Consumers cannot determine from
 `0000` alone whether it represents UTC+00:00 or an unrepresented negative
 offset.
+
+### `5e0000`–`5e0004`: Settings and Panel Access
+
+| Object | Type | Version | Data bytes |
+| --- | --- | --- | --- |
+| `5e0000` | `0x0108` | 1 | 2 |
+| `5e0001` | `0x010B` | 1 | 2 |
+| `5e0002` | `0x010D` | 1 | 3 |
+| `5e0003` | `0x010D` | 1 | 7 |
+| `5e0004` | `0x0117` | 1 | 1 |
+
+The table gives observed lengths. Objects `5e0000`, `5e0001` and `5e0004`
+remain **Unknown**. All five have stayed constant across different clock
+settings and seasons.
+
+**Hypothesis** — `5e0002` holds panel lock settings and `5e0003` holds PIN
+settings. Both have a mode byte at offset 0, a big-endian `u16` length at
+offset 1 and that many bytes starting at offset 3. Check the length before
+interpreting the mode. The [ALPHA HWR decoder](https://github.com/eman/esphome-alpha-hwr/blob/a2c1b323d8eaeaab26a7972dd75d357f56804305/components/alpha_hwr/control_service.cpp#L678-L702)
+supports interpreting panel mode 0 as unlocked and 1 or 2 as locked.
+Other modes and the PIN mode enumeration are unknown on the LC-231.
+Treat the variable data and raw diagnostics as private.
 
 ## Event Log
 
@@ -1145,8 +1302,19 @@ Confirmed code/detail meanings:
 | event code | 25 | Setup conflict |
 | detail for code 25 | 1005 | Level control settings wrong |
 
-Ring slots wrap, so populated records must be ordered by event ID rather than
-by SubID.
+For 52 distinct event IDs the slot was `0x5827d8 + ((id − 1) mod 40)`.
+Slot reuse is confirmed. Behavior at the 16-bit ID rollover is unknown.
+To avoid relying on physical order, read metadata, scan the 40 slots and
+reread metadata. Require unchanged head, count and capacity and one record
+for every age from zero through count minus one. Compute age as
+`(latest − id) mod 65536`. Ignore empty slots and older entries. Retry an
+incomplete or changing scan without advancing the last accepted ID.
+
+With a previous head, process new records oldest first. A forward distance
+larger than the available count means some records may have been lost. The
+receiver reports a gap and processes the surviving tail. A modular distance
+of 32768 or more is ambiguous and causes a new baseline with a gap. A reset
+to the same ID or an entire cycle of IDs cannot be detected from IDs alone.
 
 ## Unknown and Candidate Objects
 
@@ -1155,18 +1323,70 @@ These object IDs are not part of the confirmed decoded surface.
 | Object | Structure | Status |
 | --- | --- | --- |
 | `560003` | Type `0x0102`, version 1, two bytes | **Unknown.** |
-| `580019` | Type `0x010A`, version 2, ten bytes; five `u16` fields | **Unknown.** |
+| `580019` | Type `0x010A`, version 2, ten bytes, five `u16` fields | **Hypothesis** — fault summary. |
 | `5d0096` | Type `0x03B0`, version 1, 24 bytes; six float-shaped fields | **Unknown.** |
 | `570043`, `570083` | Type `0x00FC`, version 1, five bytes; includes an unavailable-float candidate | **Unknown.** |
-| `5d0041`, `5d0044` | Type `0x00F9` / `0x00FA`, version 1 | **Hypothesis:** service-related. Values can be interpreted as 1000 hours / 60000 minutes, matching the time-to-service vocabulary in the official LC Modbus functional profile; individual field roles are **Unknown**. |
+| `5d0041`, `5d0044` | Types `0x00F9` and `0x00FA`, version 1, 7 and 18 bytes | **Hypothesis** — per-pump service intervals as described below. |
 | `5d0091` | Type `0x018F`, version 1, four bytes `7fffffff` | **Unknown/unavailable.** |
-| `524e21`, `524e61` | Type `0x01A8`, version 1 records with 22 and 46 data bytes | **Unknown.** |
+| `524e21`, `524e61` | Type `0x01A8`, version 1, `u16` count followed by that many pairs of `u16` values | Counts 5 and 11 fit the 22- and 46-byte lengths. Pair meanings **Unknown**. |
 | `4d0000`, `4d0001`, `4d0002` | Short `0a814d` negative response; no object envelope | **Unsupported:** not an LC-231 energy source. |
 
-The controller product model includes system and per-pump accumulated-energy
-values, and the official integration profiles define corresponding read-only
-energy counters. Their BLE source and encoding remain **Unknown**. The
-unsupported Object 77 reads above must not be presented as those counters.
+### `580019`: Possible Fault Summary
+
+The shorter [SCALA1 record](https://github.com/tatutsa888/gofree/blob/92518f71d2a9931d99d9b2c5cbc2a1c066340f89/docs/protocol.md)
+suggests warning, alarm and highest-priority code at offsets 0, 2 and 4.
+Offsets 6 and 8 are **Unknown**. All five values were zero with no active
+conditions. Compare future nonzero samples with `580000`, `58000b` and
+the event log before assigning meanings or using this record for alerts.
+
+### `5d0041` and `5d0044`: Possible Service Intervals
+
+The official LC Modbus functional profile describes time to service. The
+two records are consistent with a configured interval of 1,000 hours and a
+corresponding 60,000 minutes per pump. All service meanings are **Hypotheses**.
+
+| Object | Offset | Type | Interpretation |
+| --- | --- | --- | --- |
+| `5d0041` | 0 | `u8` | Possible enable flag |
+| `5d0041` | 1 | `u8` | Unknown |
+| `5d0041` | 2 | `u8` | Possible pump count, observed 2 |
+| `5d0041` | 3, 5 | `u16` | Possible intervals in hours |
+| `5d0044` | 0 | `u16` | Record count, observed 2 |
+| `5d0044` | 2, 10 | `u32` | Possible service times in minutes |
+| `5d0044` | 6, 14 | `u32` | Unknown, observed zero |
+
+For two records, compare each hours value times 60 to the corresponding
+minutes value. The comparison tests a numerical relationship. Equal settings
+for both pumps leave their ordering uncertain. A decrease during normal
+operation could indicate a countdown when service tracking is enabled.
+
+## Comparison with Modbus
+
+The [LC 2x1 / LC 2x2 functional profile](https://www.grundfos-eica.com/fileadmin/public/Redaktion/Dokumente/PDF/Functional_profiles/99406791_0223_Modbus_LC_level_controller_Functional_Profile_GB_online.pdf)
+describes comparable measurements in sections 9.8, 9.11 and 9.12
+(pp. 25, 29–30). Addresses below are printed register numbers. BLE uses its
+own field sizes, units and offsets. Similar names alone cannot confirm a
+BLE interpretation.
+
+| Modbus register(s) | Measurement | BLE object and byte offset |
+| --- | --- | --- |
+| 00301 | System water level | `5a0003` +0 |
+| 00308–09 | System power | `570001` +8 candidate. Sum live motor watts for monitoring. |
+| 00310–11 | System energy | `570001` +0, joules |
+| 00313 | System energy today | Unmapped |
+| 00329–30 | Power-on time | `5d0000` +4, seconds |
+| 00406–07 / 00456–57 | Time to next service | `5d0044` +2 / +10, minutes candidate |
+| 00418 / 00468 | Current | `570045` / `570085` +8 |
+| 00419 / 00469 | Latest current | `5d00d3` / `5d00d4` +0 |
+| 00420 / 00470 | Voltage | `570045` / `570085` +0 |
+| 00431–32 / 00481–82 | Pump power | `570045` / `570085` +12 |
+| 00433–34 / 00483–84 | Pump energy | `570001` +18 / +30, joules |
+| 00435 / 00485 | Power factor | `570047` / `570087` +0 |
+
+The profile limits overflow records 00323–28 and the Modbus scaling
+function in section 9.7 to LC 2x2. Its unit index 108 for seconds is a
+useful comparison for grouped clock metadata, with no implication that
+the LC-231 implements that Modbus function.
 
 ## Compatibility and Failure Boundaries
 

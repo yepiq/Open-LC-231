@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import calendar
 import json
 import math
 import struct
@@ -42,6 +43,9 @@ GROUPED_DATA_ITEM_NAMES = MappingProxyType(
         (0x02, 0x00, 0x94): "unit family",
         (0x02, 0x00, 0x95): "unit type",
         (0x02, 0x00, 0x96): "unit version",
+        (0x04, 0x00, 0x2E): "GENIbus unit address",
+        (0x04, 0x00, 0x2F): "GENIbus group address candidate",
+        (0x0E, 0xC0, 0x1E): "controller clock metadata",
         (0x0E, 0x00, 0x1E): "controller local clock seconds",
     }
 )
@@ -68,7 +72,7 @@ CONFIRMED_READ_OBJECTS = MappingProxyType(
         "5d0093": "mains-voltage status",
         "5d00d3": "pump 1 latched electrical values",
         "5d00d4": "pump 2 latched electrical values",
-        "570001": "pump temperatures and one unidentified temperature",
+        "570001": "cumulative system and individual pump energy",
         "570045": "pump 1 live voltage, current, and power",
         "570047": "pump 1 live power factor",
         "570085": "pump 2 live voltage, current, and power",
@@ -78,21 +82,22 @@ CONFIRMED_READ_OBJECTS = MappingProxyType(
 
 CANDIDATE_READ_OBJECTS = MappingProxyType(
     {
-        "580019": "unmapped Type 266 record; zero in normal state",
-        "5d0096": "unmapped Type 432 record; not ordinary live pump telemetry",
+        "580019": "fault summary candidate; zero in normal state",
+        "5d0096": "unmapped Type 944 record; six float slots",
         "560069": "limit 1 status with a level-correlated value",
         "56006a": "limit 2 status with a level-correlated value",
+        **{f"5204{i:02x}": f"terminal {i} descriptor candidate" for i in range(8)},
         "570043": "unmapped Pump 1 parallel status record",
         "570083": "unmapped Pump 2 parallel status record",
         "5d0041": "service-configuration candidate",
-        "5d0044": "service-status candidate",
+        "5d0044": "time to service candidate",
         "5d0091": "unavailable-value candidate",
         "524e21": "unmapped 22-byte structured record",
         "524e61": "unmapped 46-byte structured record",
         "5e0000": "unmapped clock-family record 0",
         "5e0001": "unmapped clock-family record 1",
-        "5e0002": "unmapped clock-family record 2",
-        "5e0003": "unmapped clock-family record 3",
+        "5e0002": "panel lock settings candidate",
+        "5e0003": "PIN lock settings candidate",
         "5e0004": "unmapped clock-family record 4",
     }
 )
@@ -172,9 +177,10 @@ OBJECT_REPLY_SHAPES = MappingProxyType(
         "570085": ("0001", "0002", 41),
         "570087": ("0002", "6801", 8),
         "5d0096": ("0003", "b001", 24),
-        "580000": (None, "3a01", None),
-        "58000b": (None, "3a01", None),
+        "580000": ("0002", "3a01", None),
+        "58000b": ("0002", "3a01", None),
         "580019": ("0001", "0a02", 10),
+        **{f"5204{i:02x}": ("0000", "d101", 45) for i in range(8)},
         "520c00": ("0000", "f502", 21),
         **{f"520c{sub_id:02x}": ("0000", "d301", 1) for sub_id in range(1, 8)},
         "520800": ("0000", "ee01", 16),
@@ -219,8 +225,8 @@ OBJECT_REPLY_SHAPES = MappingProxyType(
         "524e61": ("0001", "a801", 46),
         "5e0000": ("0001", "0801", 2),
         "5e0001": ("0001", "0b01", 2),
-        "5e0002": ("0001", "0d01", 3),
-        "5e0003": ("0001", "0d01", 7),
+        "5e0002": ("0001", "0d01", None),
+        "5e0003": ("0001", "0d01", None),
         "5e0004": ("0001", "1701", 1),
         "5e0066": ("0001", "4301", 10),
         "5e0067": ("0002", "4d01", 2),
@@ -924,13 +930,13 @@ def decode_segmented_object_continuation(frame: Frame) -> bytes | None:
 def decode_identification_bundle(data: bytes) -> dict[str, Any] | None:
     """Decode the structural fields of the 123-byte ``59000f`` object.
 
-    The first ten bytes remain unnamed. They are followed by big-endian 16-bit
+    The ten-byte identity header is followed by big-endian 16-bit
     lengths and NUL-terminated UTF-8 strings, then one observed trailing byte.
     Only the first three string meanings are independently corroborated by
     Class 0x07 reads; later strings are retained under neutral field numbers.
     """
 
-    if len(data) < 10:
+    if len(data) != 123 or data[0] != SERVICE_ADDRESS or data[1] > 99 or not 1 <= data[2] <= 53:
         return None
 
     offset = 10
@@ -954,17 +960,25 @@ def decode_identification_bundle(data: bytes) -> dict[str, Any] | None:
 
     decoded: dict[str, Any] = {
         "header_hex": data[:10].hex(),
+        "unit_address": data[0],
+        "production_year": 2000 + data[1],
+        "production_week": data[2],
+        "unit_family": data[3],
+        "unit_type": data[4],
+        "unit_version": data[5],
+        "serial_number": f"{int.from_bytes(data[6:10], 'big'):08d}",
         "string_fields": fields,
         "trailing_hex": data[offset:].hex(),
     }
-    if len(fields) >= 3:
-        decoded.update(
-            {
-                "product_type": fields[0],
-                "application_software": fields[1],
-                "product_number": fields[2],
-            }
-        )
+    if len(fields) != 6 or offset != 122 or data[-1] != 0:
+        return None
+    decoded.update(
+        {
+            "product_type": fields[0],
+            "application_software": fields[1],
+            "product_number": fields[2],
+        }
+    )
     return decoded
 
 
@@ -976,25 +990,31 @@ def decode_class_0a(apdu: bytes) -> dict[str, Any] | None:
     if len(apdu) < 2:
         return {"payload_length": None, "payload_hex": "", "length_valid": False}
 
-    payload_length = apdu[1]
+    payload_length = apdu[1] & 0x3F
+    ack = apdu[1] >> 6
     payload = apdu[2:]
     result: dict[str, Any] = {
         "payload_length": payload_length,
         "payload_hex": payload.hex(),
         "length_valid": payload_length == len(payload),
+        "ack": ack,
     }
-
-    if apdu.startswith(b"\x0a\x81") or apdu == b"\x0a\x01\x04":
-        result["response_kind"] = "unclassified_short_response"
+    if not result["length_valid"]:
+        return result
+    if ack or len(payload) == 1:
+        if ack:
+            result["response_kind"] = ("ok", "unknown_class", "unknown_data_item", "illegal_operation")[ack]
+            if ack == 2 and len(payload) == 1:
+                result["unknown_data_id"] = payload[0]
+        else:
+            result["response_kind"] = {2: "busy", 4: "operation_failed"}.get(payload[0], "short_response")
         result["response_apdu_hex"] = apdu.hex()
-
-    if (
-        len(payload) >= 7
-        and payload[4:6] == b"\x00\x00"
-        and payload[6] == len(payload) - 7
-    ):
+        return result
+    if len(payload) >= 7 and payload[0] == 0 and int.from_bytes(payload[4:7], "big") == len(payload) - 7:
         result["envelope"] = {
             "meta0": payload[0:2].hex(),
+            "object_type": int.from_bytes(payload[1:3], "big"),
+            "object_version": payload[3],
             "type": payload[2:4].hex(),
             "data_length": payload[6],
             "data_hex": payload[7:].hex(),
@@ -1014,6 +1034,7 @@ def decode_object_data(object_id: str, data: bytes) -> dict[str, Any] | None:
     if normalized_id == "5d0000" and len(data) == 12:
         return {
             "shared_controller_counter": int.from_bytes(data[0:4], "big"),
+            "controller_power_ups_candidate": int.from_bytes(data[0:4], "big"),
             "total_on_time_seconds": int.from_bytes(data[4:8], "big"),
             "active_pumping_time_seconds": int.from_bytes(data[8:12], "big"),
         }
@@ -1031,6 +1052,7 @@ def decode_object_data(object_id: str, data: bytes) -> dict[str, Any] | None:
             ),
             "latest_runtime_seconds": int.from_bytes(data[16:20], "big"),
             "shared_controller_counter": int.from_bytes(data[20:24], "big"),
+            "controller_power_ups_candidate": int.from_bytes(data[20:24], "big"),
             "controller_total_on_time_seconds": int.from_bytes(data[24:28], "big"),
         }
 
@@ -1058,6 +1080,7 @@ def decode_object_data(object_id: str, data: bytes) -> dict[str, Any] | None:
             "phase_to_neutral_voltage": finite_float(voltage_0),
             "phase_to_phase_voltage": finite_float(voltage_1),
             "field_08_voltage": finite_float(voltage_2),
+            "field_08_matches_phase_to_phase": data[4:8] == data[8:12],
             "field_12_u8": mode,
             "mains_connection_name": MAINS_CONNECTION_NAMES.get(mode),
         }
@@ -1066,10 +1089,11 @@ def decode_object_data(object_id: str, data: bytes) -> dict[str, Any] | None:
         return {
             "water_level_metres": finite_float(struct.unpack(">f", data[:4])[0]),
             "field_04_09_hex": data[4:10].hex(),
-            "water_above_stop_level": bool(data[10]),
+            "water_above_stop_level": {0: False, 1: True}.get(data[10]),
             "field_10_u8": data[10],
             "field_04_10_hex": data[4:11].hex(),
             "running_flags_raw": data[11],
+            "unmapped_running_flags": data[11] & ~0x60,
             "pump_1_running": bool(data[11] & 0x20),
             "pump_2_running": bool(data[11] & 0x40),
             "field_12_u8": data[12],
@@ -1081,6 +1105,7 @@ def decode_object_data(object_id: str, data: bytes) -> dict[str, Any] | None:
         return {
             "field_00_07_hex": data[0:8].hex(),
             "field_08_float": finite_float(field_08),
+            "maximum_metres_candidate": finite_float(field_08),
             "level_metres": finite_float(level),
             "analog_input_current_milliamperes": finite_float(input_current),
             "field_20_u8": data[20],
@@ -1091,7 +1116,8 @@ def decode_object_data(object_id: str, data: bytes) -> dict[str, Any] | None:
         if terminal_index in IO_TERMINAL_NAMES:
             return {
                 "terminal": IO_TERMINAL_NAMES[terminal_index],
-                "active": bool(data[0]),
+                "active": False if data[0] == 0 else None,
+                "active_candidate": data[0] != 0,
                 "state_raw": data[0],
             }
 
@@ -1123,6 +1149,23 @@ def decode_object_data(object_id: str, data: bytes) -> dict[str, Any] | None:
                 "function_code": function_code,
                 "function_name": IO_FUNCTION_NAMES.get(function_code),
             }
+
+    if "520400" <= normalized_id <= "520407" and len(data) == 45:
+        index = int(normalized_id[-2:], 16)
+        reported = int.from_bytes(data[:2], "big")
+        # Compare with the order in the 5208xx assignments and 520cxx states.
+        expected_kind = (0, 2, 5, 4)[index // 2]
+        agrees = reported == data[4] == index and data[5:7] == bytes([expected_kind, index % 2])
+        return {
+            "terminal_index_candidate": reported,
+            "terminal_candidate": IO_TERMINAL_NAMES[index] if agrees else None,
+            "terminal_layout_matches": agrees,
+            "field_04_u8": data[4],
+            "terminal_kind_candidate": data[5],
+            "terminal_channel_candidate": data[6],
+            "data_hex": data.hex(),
+            "evidence_status": "terminal indexing hypothesis only",
+        }
 
     if normalized_id == "522400" and len(data) >= 2:
         record_count = int.from_bytes(data[0:2], "big")
@@ -1191,20 +1234,26 @@ def decode_object_data(object_id: str, data: bytes) -> dict[str, Any] | None:
         }
 
     if normalized_id == "570001" and len(data) == 38:
+        joules = [struct.unpack_from(">d", data, i)[0] for i in (0, 18, 30)]
+        # Match the finite range of ESPHome's float32 kWh sensor state.
+        max_kwh = float.fromhex("0x1.fffffep+127")
+        valid = all(math.isfinite(x) and x >= 0 and x / 3_600_000 <= max_kwh for x in joules)
+        balanced = valid and abs(joules[0] - (joules[1] + joules[2])) <= (
+            1e-6 + joules[0] * 1e-12
+        )
         return {
-            "field_00_unidentified_temperature": finite_float(
-                struct.unpack(">f", data[0:4])[0]
-            ),
-            "field_04_17_hex": data[4:18].hex(),
-            "field_18_pump_1_temperature": finite_float(
-                struct.unpack(">f", data[18:22])[0]
-            ),
-            "field_22_29_hex": data[22:30].hex(),
-            "field_30_pump_2_temperature": finite_float(
-                struct.unpack(">f", data[30:34])[0]
-            ),
-            "field_34_37_hex": data[34:38].hex(),
-            "evidence_status": "pump temperatures mapped; offset 0 source unknown",
+            "energy_values_valid": valid,
+            "system_matches_pump_sum": balanced if valid else None,
+            "energy_joules": [finite_float(x) for x in joules],
+            "system_energy_kwh": joules[0] / 3_600_000 if balanced else None,
+            "pump_1_energy_kwh": joules[1] / 3_600_000 if balanced else None,
+            "pump_2_energy_kwh": joules[2] / 3_600_000 if balanced else None,
+            "power_watts_candidate": [
+                finite_float(struct.unpack_from(">f", data, i)[0]) for i in (8, 14, 26)
+            ],
+            "field_08_17_hex": data[8:18].hex(),
+            "pump_count_candidate": int.from_bytes(data[12:14], "big"),
+            "field_26_29_hex": data[26:30].hex(),
         }
 
     if normalized_id in ("570043", "570083") and len(data) == 5:
@@ -1238,6 +1287,9 @@ def decode_object_data(object_id: str, data: bytes) -> dict[str, Any] | None:
                         "field_00": int.from_bytes(
                             data[offset : offset + 4], "big"
                         ),
+                        "time_to_service_minutes_candidate": int.from_bytes(
+                            data[offset : offset + 4], "big"
+                        ),
                         "field_04": int.from_bytes(
                             data[offset + 4 : offset + 8], "big"
                         ),
@@ -1251,6 +1303,9 @@ def decode_object_data(object_id: str, data: bytes) -> dict[str, Any] | None:
 
     if normalized_id == "580019" and len(data) == 10:
         return {
+            "warning_candidate": int.from_bytes(data[0:2], "big"),
+            "alarm_candidate": int.from_bytes(data[2:4], "big"),
+            "highest_priority_candidate": int.from_bytes(data[4:6], "big"),
             "fields_u16": [
                 int.from_bytes(data[offset : offset + 2], "big")
                 for offset in range(0, 10, 2)
@@ -1258,16 +1313,31 @@ def decode_object_data(object_id: str, data: bytes) -> dict[str, Any] | None:
             "field_00_09_hex": data.hex(),
         }
 
-    if normalized_id in ("580000", "58000b") and len(data) % 2 == 0:
+    if normalized_id in ("580000", "58000b") and data and len(data) % 2 == 0:
         raw_codes = [
             int.from_bytes(data[offset : offset + 2], "big")
             for offset in range(0, len(data), 2)
         ]
         return {
-            "active_codes": [code for code in raw_codes if code != 0],
+            "active_codes_candidate": [code for code in raw_codes if code != 0],
+            "empty_confirmed": data == bytes(2),
             "raw_codes_u16": raw_codes,
             "data_hex": data.hex(),
         }
+
+    if normalized_id in {"5e0002", "5e0003"}:
+        if len(data) < 3 or int.from_bytes(data[1:3], "big") != len(data) - 3:
+            return None
+        return {
+            "lock_mode": data[0],
+            "variable_field_length": len(data) - 3,
+            "panel_locked_candidate": (
+                data[0] != 0 if normalized_id == "5e0002" and data[0] <= 2 else None
+            ),
+        }
+
+    if normalized_id in {"5e0000", "5e0001", "5e0004"}:
+        return {"data_hex": data.hex(), "evidence_status": "function unknown"}
 
     if normalized_id == "5e0064" and len(data) == 10:
         prefix = 1
@@ -1281,9 +1351,9 @@ def decode_object_data(object_id: str, data: bytes) -> dict[str, Any] | None:
             "hour": hour,
             "minute": minute,
             "second": second,
-            "centiseconds": centiseconds,
+            "centiseconds_candidate": centiseconds,
             "field_09_u8": data[9],
-            "automatic_time_setting_enabled": bool(data[0]),
+            "automatic_time_setting_enabled": {0: False, 1: True}.get(data[0]),
         }
         try:
             decoded["last_clock_synchronization"] = datetime(
@@ -1293,8 +1363,7 @@ def decode_object_data(object_id: str, data: bytes) -> dict[str, Any] | None:
                 hour,
                 minute,
                 second,
-                microsecond=centiseconds * 10_000,
-            ).isoformat(timespec="milliseconds")
+            ).isoformat(timespec="seconds")
         except ValueError:
             decoded["last_clock_synchronization"] = None
         return decoded
@@ -1329,13 +1398,12 @@ def decode_object_data(object_id: str, data: bytes) -> dict[str, Any] | None:
                 else None
             ),
             "field_10_u8": data[10],
+            "weekday_flag_candidate": {0: False, 1: True}.get(data[10]),
             "field_11_u8": data[11],
-            "automatic_time_setting_enabled_mirror": {0: False, 1: True}.get(
-                data[11]
-            ),
+            "season_candidate": {0: "disabled", 1: "daylight", 2: "standard"}.get(data[11]),
         }
         try:
-            decoded["local_datetime"] = datetime(
+            local = datetime(
                 year,
                 month,
                 day,
@@ -1343,7 +1411,11 @@ def decode_object_data(object_id: str, data: bytes) -> dict[str, Any] | None:
                 minute,
                 second,
                 microsecond=centiseconds * 10_000,
-            ).isoformat(timespec="milliseconds")
+            )
+            decoded["local_datetime"] = local.isoformat(timespec="milliseconds")
+            decoded["calendar_weekday_iso"] = local.isoweekday()
+            decoded["weekday_matches_calendar"] = weekday_iso == local.isoweekday()
+            decoded["weekday_flag_matches_calendar"] = data[10] == int(local.isoweekday() <= 5)
         except ValueError:
             decoded["local_datetime"] = None
         return decoded
@@ -1476,6 +1548,7 @@ def decode_object_data(object_id: str, data: bytes) -> dict[str, Any] | None:
             "high_level_after_run_seconds": int.from_bytes(data[29:31], "big"),
             "stop_delay_seconds": int.from_bytes(data[31:33], "big"),
             "field_33_u32": int.from_bytes(data[33:37], "big"),
+            "pump_2_stop_level_metres_candidate": finite_float(struct.unpack_from(">f", data, 33)[0]),
         }
 
     if normalized_id == "560001" and len(data) == 4:
@@ -1566,6 +1639,7 @@ def decode_object_data(object_id: str, data: bytes) -> dict[str, Any] | None:
             "limit_number": 1 if normalized_id == "560069" else 2,
             "field_00_08_hex": data[0:9].hex(),
             "field_09_float": finite_float(field_09),
+            "maximum_metres_candidate": finite_float(field_09),
             "level_correlated_metres": finite_float(level),
             "field_17_u16": int.from_bytes(data[17:19], "big"),
         }
@@ -2140,7 +2214,8 @@ async def dump_identification_bundle(
     )
     exchanges.append(exchange_record)
     head = decode_segmented_object_head(response) if response is not None else None
-    if head is None:
+    if (head is None or head["meta0"] != "0001" or head["type"] != "0503"
+            or head["declared_data_length"] != 123 or len(head["data_hex"]) != 92):
         document["identification_bundle"] = {
             "error": "invalid or missing head",
             "exchanges": exchanges,
@@ -2169,7 +2244,7 @@ async def dump_identification_bundle(
             if response is not None
             else None
         )
-        if chunk is None:
+        if chunk is None or len(chunk) != (52 if object_id == "590010" else 25):
             document["identification_bundle"] = {
                 "error": f"invalid or missing continuation {object_id}",
                 "head": head,
@@ -2201,6 +2276,13 @@ def enrich_grouped_values(groups: list[dict[str, Any]]) -> None:
         class_id = int(group["class"], 16)
         for item in group["items"]:
             raw = bytes.fromhex(item["value_hex"])
+            if group["control_flags"] == 0xC0:
+                item["info_hex"] = raw.hex()
+                if len(raw) == 4:
+                    item["unit_index"] = raw[1] & 0x7F
+                continue
+            if group["control_flags"] != 0:
+                continue
             item["value_unsigned"] = int.from_bytes(raw, "big")
             if class_id == 0x0E and item["selector"] == 0x1E and len(raw) == 4:
                 scalar = int.from_bytes(raw, "big")
@@ -2432,6 +2514,153 @@ async def dump_objects(
         await pause(args.interval)
 
 
+def seasonal_code(local: datetime, schedule: bytes) -> int | None:
+    """Predicted RTC byte 11, skipping ambiguous transition dates."""
+    if len(schedule) != 10:
+        return None
+    if schedule[0] == 0:
+        return 0
+    if schedule[0] != 1:
+        return None
+
+    def transition(i: int) -> tuple[int, int] | None:
+        month, weekday, week, hour = schedule[i:i + 4]
+        if not (1 <= month <= 12 and 1 <= weekday <= 7 and 1 <= week <= 5 and hour < 24):
+            return None
+        first, days = calendar.monthrange(local.year, month)
+        day = 1 + (weekday - 1 - first) % 7
+        day += 7 * ((days - day) // 7 if week == 5 else week - 1)
+        return month, day
+
+    start, end = transition(1), transition(5)
+    today = local.month, local.day
+    if not start or not end or start == end or today in (start, end):
+        return None
+    active = start < today < end if start < end else today > start or today < end
+    return 1 if active else 2
+
+
+def collect_evidence(objects: Mapping[str, bytes]) -> dict[str, Any]:
+    """Compare only objects from one acquisition. An absent comparison is untested."""
+    checks: dict[str, bool] = {}
+    report: dict[str, Any] = {"checks": checks}
+    if energy := objects.get("570001"):
+        values = decode_object_data("570001", energy)
+        if values:
+            report["energy"] = values
+            checks["energy"] = values["system_matches_pump_sum"] is True
+    pumps = {}
+    for number in (1, 2):
+        counter = objects.get(f"5d000{number}")
+        if counter is None or len(counter) != 28:
+            continue
+        starts, seconds = struct.unpack_from(">I4xI", counter)
+        metrics = {
+            "controller_power_ups_candidate": int.from_bytes(counter[20:24], "big"),
+            "mean_run_duration_s": seconds / starts if starts else None,
+        }
+        if checks.get("energy"):
+            joules = report["energy"]["energy_joules"][number]
+            metrics["mean_running_power_w"] = joules / seconds if seconds else None
+            metrics["energy_per_start_wh"] = joules / 3600 / starts if starts else None
+        pumps[f"pump_{number}"] = metrics
+    if pumps:
+        report["lifetime"] = pumps
+    if len(pumps) == 2:
+        first, second = (int.from_bytes(objects[k][8:12], "big") for k in ("5d0001", "5d0002"))
+        report["runtime_difference_minutes"] = (first - second) / 60
+    if clock := objects.get("5e0065"):
+        rtc = decode_object_data("5e0065", clock)
+        if rtc:
+            report["rtc"] = rtc
+            checks["clock"] = bool(rtc.get("weekday_matches_calendar") and clock[8] == 0)
+            if setting := objects.get("5e0064"):
+                checks["clock"] &= setting[8] < 100 and setting[9] == 0
+                report["rtc_setting_mode"] = setting[0]
+            if rtc["local_datetime"]:
+                checks["weekday"] = rtc["weekday_flag_matches_calendar"]
+                if schedule := objects.get("5e0066"):
+                    predicted = seasonal_code(datetime.fromisoformat(rtc["local_datetime"]), schedule)
+                    if predicted is not None:
+                        checks["season"] = clock[11] == predicted
+                        report["predicted_season_code"] = predicted
+    if mains := objects.get("5d0093"):
+        checks["voltage"] = mains[4:8] == mains[8:12]
+        if mains[12] == 3:
+            phase = struct.unpack_from(">f", mains)[0]
+            sqrt_three = struct.unpack(">f", struct.pack(">f", math.sqrt(3)))[0]
+            line = phase * sqrt_three
+            checks["voltage"] &= (
+                abs(line) <= float.fromhex("0x1.fffffep+127")
+                and struct.pack(">f", line) == mains[4:8]
+            )
+    for index in range(8):
+        key = f"5204{index:02x}"
+        if key in objects:
+            descriptor = decode_object_data(key, objects[key])
+            if descriptor:
+                checks[key] = descriptor["terminal_layout_matches"]
+    if config := objects.get("520800"):
+        for key, name, offset in (("520c00", "CIO1", 0), ("560069", "limit1", 1), ("56006a", "limit2", 1)):
+            if status := objects.get(key):
+                checks[name] = config[2:14] == status[offset:offset + 12]
+    for pump, pair in enumerate((("570074", "570075"), ("5700b4", "5700b5")), 1):
+        base, extended = pair
+        if base in objects and extended in objects:
+            checks[f"motor{pump}"] = objects[base] == objects[extended][1:]
+        aggregate = f"5d000{pump}"
+        if "5d0000" in objects and aggregate in objects:
+            checks[f"counter{pump}"] = objects["5d0000"][:4] == objects[aggregate][20:24]
+    if "5d0041" in objects and "5d0044" in objects:
+        cfg, status = objects["5d0041"], objects["5d0044"]
+        if cfg[2] == 2 and int.from_bytes(status[:2], "big") == 2:
+            hours = struct.unpack_from(">HH", cfg, 3)
+            minutes = struct.unpack_from(">I4xI", status, 2)
+            checks["service"] = all(h * 60 == m for h, m in zip(hours, minutes))
+    report["counterexamples"] = [name for name, match in checks.items() if not match]
+    return report
+
+
+def dump_payloads(document: Mapping[str, Any]) -> dict[str, bytes]:
+    """Replay the original request/reply pairs, ignoring cached interpretations."""
+    if not isinstance(document, dict) or not isinstance(document.get("objects"), list):
+        raise ValueError("expected a dump with an objects list")
+    objects = {}
+    for row in document["objects"]:
+        if not isinstance(row, dict):
+            continue
+        key = row.get("object_id")
+        exchange_record = row.get("exchange")
+        if not isinstance(key, str) or not isinstance(exchange_record, dict):
+            continue
+        raw = exchange_record.get("response_raw_hex")
+        if not raw or key not in OBJECT_REPLY_SHAPES:
+            continue
+        try:
+            if bytes.fromhex(exchange_record["request_raw_hex"]) != build_object_read(key):
+                continue
+            reply = inspect_frame(bytes.fromhex(raw))
+        except (ValueError, KeyError, TypeError):
+            continue
+        if matches_object_reply(reply, key):
+            objects[key] = reply.apdu[9:]
+    return objects
+
+
+def replay_evidence(path: Path) -> dict[str, Any]:
+    if path.suffix.lower() == ".gfpss":
+        objects = {
+            key: row.data for key, row in load_snapshot_objects(path).items()
+            if key in OBJECT_REPLY_SHAPES and all(
+                expected is None or expected == seen
+                for expected, seen in zip(OBJECT_REPLY_SHAPES[key], row.reply_shape)
+            )
+        }
+    else:
+        objects = dump_payloads(json.loads(path.read_text(encoding="utf-8")))
+    return collect_evidence(objects)
+
+
 def save_dump(path: Path, document: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("x", encoding="utf-8") as output:
@@ -2549,7 +2778,9 @@ async def run_dump(args: argparse.Namespace) -> int:
             failures += 1
         document["finished_at"] = utc_now()
         document["failure_count"] = failures
+        document["evidence"] = collect_evidence(dump_payloads(document))
         save_dump(output, document)
+        print_values(document["evidence"])
         print(f"\nraw and decoded dump: {output}")
 
     return 1 if failures else 0
@@ -2570,6 +2801,10 @@ def build_parser() -> argparse.ArgumentParser:
         )
     )
     target = parser.add_mutually_exclusive_group()
+    target.add_argument(
+        "--evidence", nargs="+", type=Path, metavar="FILE",
+        help="evaluate saved JSON dumps or GO .gfpss snapshots offline without BLE",
+    )
     target.add_argument(
         "--address",
         help="BLE MAC address or platform-specific device identifier",
@@ -2622,6 +2857,13 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> None:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.evidence:
+        try:
+            reports = [replay_evidence(path) for path in args.evidence]
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            parser.error(f"cannot evaluate evidence: {error}")
+        print(json.dumps(reports, indent=2, allow_nan=False))
+        return
     if args.interval < 0:
         parser.error("--interval must be zero or greater")
     args.snapshot_objects = {}

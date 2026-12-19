@@ -30,6 +30,24 @@ int main() {
   assert(payload && payload->size() == 2 && (*payload)[0] == 0x24 && (*payload)[1] == 0x27);
   assert(!match_reply(object, string_request));
   assert(!match_reply(reply, object_request));
+  const RequestSpec bundle{RequestKind::IDENTIFICATION, 0x59000F, 0, 0, 46};
+  Bytes head{0x24, 0, 0xF8, 0xE7, 10, 53, 0, 1, 5, 3, 0, 0, 123};
+  head.resize(59);
+  assert(match_reply(packet(head), bundle)->size() == 46);
+  head[12] = 122;
+  assert(!match_reply(packet(head), bundle));
+  Bytes continuation{0x24, 0, 0xF8, 0xE7, 10, 53, 0};
+  continuation.resize(59);
+  assert(match_reply(packet(continuation), {RequestKind::IDENTIFICATION, 0x590010, 0, 0, 52})->size() == 52);
+  assert(!match_reply(packet(continuation), {RequestKind::IDENTIFICATION, 0x590011, 0, 0, 25}));
+  assert(negative_reply(packet({0x24, 0, 0xF8, 0xE7, 10, 1, 4}), object_request));
+  assert(negative_reply(packet({0x24, 0, 0xF8, 0xE7, 10, 0x81, 0x5E}), object_request));
+  assert(!negative_reply(packet({0x24, 0, 0xF8, 0xE7, 10, 0x81, 0x4D}), object_request));
+  assert(!negative_reply(packet({0x24, 0, 0xF8, 0xE7, 10, 1, 4}), string_request));
+  // A nonzero acknowledgement cannot be a 64-byte success, even for a variable-length object.
+  Bytes wrong_ack{0x24, 0, 0xF8, 0xE7, 10, 0x40, 0, 2, 0x3A, 1, 0, 0, 57};
+  wrong_ack.resize(70);
+  assert(!match_reply(packet(wrong_ack), {RequestKind::OBJECT, 0x580000, 2, 0x3A01, -1}));
   for (size_t i : {2, 3, 4, 5, 7, 8, 9, 10, 11, 12}) {
     Bytes wrong(object.begin(), object.end() - 2);
     wrong[i] ^= 1;

@@ -44,11 +44,18 @@ ble_client:
   - mac_address: ${grundfos_mac_address}
     id: ble_client_id
     auto_connect: true
-    on_connect:
-      then:
-        - lambda: |-
-            id(ble_client_id).pair();
 
+api:
+  on_client_synced:
+    - lambda: |-
+        if (client_info.starts_with("Home Assistant"))
+          id(lc231).set_ha_synced(true);
+  on_client_disconnected:
+    - lambda: |-
+        if (client_info.starts_with("Home Assistant"))
+          id(lc231).set_ha_synced(false);
+
+# Entity names group tentative readings (?), unknown fields (!) and hex records (Raw).
 grundfos_lc231:
   id: lc231
   ble_client_id: ble_client_id
@@ -88,6 +95,10 @@ grundfos_lc231:
   water_level:
     name: Water Level
     device_id: lc231_controller
+    filters:
+      - or:
+          - delta: 0.01
+          - throttle: 30s
 
   cio1_level:
     name: CIO1 Measured Level
@@ -120,20 +131,244 @@ grundfos_lc231:
     device_id: lc231_controller
 
   mains_unidentified_voltage:
-    name: Mains Unidentified Voltage
+    name: Mains Phase-to-Phase Voltage Copy
     device_id: lc231_controller
 
-  unidentified_temperature:
-    name: Unidentified Temperature
+  system_energy:
+    name: System Energy
     device_id: lc231_controller
 
-  pump_1_temperature:
-    name: Pump 1 Temperature
+  pump_1_energy:
+    name: Pump 1 Energy
     device_id: lc231_controller
 
-  pump_2_temperature:
-    name: Pump 2 Temperature
+  pump_2_energy:
+    name: Pump 2 Energy
     device_id: lc231_controller
+
+  dry_running_level:
+    name: Dry Running Level
+    device_id: lc231_controller
+
+  pump_1_stop_level:
+    name: Pump 1 Stop Level
+    device_id: lc231_controller
+
+  pump_1_start_level:
+    name: Pump 1 Start Level
+    device_id: lc231_controller
+
+  pump_2_start_level:
+    name: Pump 2 Start Level
+    device_id: lc231_controller
+
+  high_level:
+    name: High Level
+    device_id: lc231_controller
+
+  pump_2_stop_candidate:
+    name: "? Pump 2 Stop Level"
+    device_id: lc231_controller
+
+  cio1_minimum:
+    name: CIO1 Configured Minimum
+    device_id: lc231_controller
+    disabled_by_default: true
+
+  cio1_maximum:
+    name: CIO1 Configured Maximum
+    device_id: lc231_controller
+    disabled_by_default: true
+
+  cio1_maximum_candidate:
+    name: "? CIO1 Reported Maximum"
+    device_id: lc231_controller
+
+  limit_1_level_candidate:
+    name: "? Limit 1 Level"
+    device_id: lc231_controller
+
+  limit_2_level_candidate:
+    name: "? Limit 2 Level"
+    device_id: lc231_controller
+
+  shared_counter:
+    name: "? Controller Power Ups"
+    device_id: lc231_controller
+
+  rtc_byte_11:
+    name: "? RTC Season Code (Byte 11)"
+    device_id: lc231_controller
+    disabled_by_default: true
+
+  rtc_raw:
+    name: Raw 5E0065 Clock
+    device_id: lc231_controller
+    disabled_by_default: true
+
+  dst_raw:
+    name: Raw 5E0066 DST Schedule
+    device_id: lc231_controller
+    disabled_by_default: true
+
+  rtc_byte_8:
+    name: "! RTC Byte 8"
+    device_id: lc231_controller
+    disabled_by_default: true
+
+  rtc_sync_byte_9:
+    name: "! Clock Setting Byte 9"
+    device_id: lc231_controller
+    disabled_by_default: true
+
+  rtc_centiseconds_candidate:
+    name: "? Clock Setting Hundredths"
+    device_id: lc231_controller
+    disabled_by_default: true
+
+  pump_1_nominal_current:
+    name: Pump 1 Nominal Current
+    device_id: lc231_controller
+
+  pump_2_nominal_current:
+    name: Pump 2 Nominal Current
+    device_id: lc231_controller
+
+  pump_1_trip_class:
+    name: Pump 1 IEC Trip Class
+    device_id: lc231_controller
+    disabled_by_default: true
+
+  pump_2_trip_class:
+    name: Pump 2 IEC Trip Class
+    device_id: lc231_controller
+    disabled_by_default: true
+
+  pump_1_service_hours_candidate:
+    name: "? Pump 1 Service Interval"
+    device_id: lc231_controller
+
+  pump_2_service_hours_candidate:
+    name: "? Pump 2 Service Interval"
+    device_id: lc231_controller
+
+  pump_1_service_minutes_candidate:
+    name: "? Pump 1 Service Time"
+    device_id: lc231_controller
+
+  pump_2_service_minutes_candidate:
+    name: "? Pump 2 Service Time"
+    device_id: lc231_controller
+
+  rtc_weekday_candidate:
+    name: "? RTC Monday to Friday"
+    device_id: lc231_controller
+
+  service_enabled_candidate:
+    name: "? Service Enabled"
+    device_id: lc231_controller
+
+  rtc_weekday_evidence:
+    name: RTC Weekday Evidence
+    device_id: lc231_controller
+
+  evidence_checks:
+    name: LC-231 Evidence Checks
+    device_id: lc231_controller
+
+  last_counterexample:
+    name: LC-231 Last Counterexample
+    device_id: lc231_controller
+
+  energy_raw:
+    name: Raw 570001 Energy
+    device_id: lc231_controller
+    disabled_by_default: true
+
+  level_control_suffix_raw:
+    name: Raw 5A0000 Level Control Suffix
+    device_id: lc231_controller
+    disabled_by_default: true
+
+  level_status_raw:
+    name: Raw 5A0003 Level Status Flags
+    device_id: lc231_controller
+    disabled_by_default: true
+
+  service_config_raw:
+    name: Raw 5D0041 Service Settings
+    device_id: lc231_controller
+    disabled_by_default: true
+
+  service_status_raw:
+    name: Raw 5D0044 Service Status
+    device_id: lc231_controller
+    disabled_by_default: true
+
+  motor_1_raw:
+    name: Raw 570074 Pump 1 Motor Protection
+    device_id: lc231_controller
+    disabled_by_default: true
+
+  motor_2_raw:
+    name: Raw 5700B4 Pump 2 Motor Protection
+    device_id: lc231_controller
+    disabled_by_default: true
+
+  cio1_config_raw:
+    name: Raw 520800 CIO1 Configuration
+    device_id: lc231_controller
+    disabled_by_default: true
+
+  terminal_states_raw:
+    name: Raw 520C01-07 Terminal Logic States
+    device_id: lc231_controller
+    disabled_by_default: true
+
+  mains_config_raw:
+    name: Raw 570007 Mains Configuration
+    device_id: lc231_controller
+    disabled_by_default: true
+
+  clock_setting_raw:
+    name: Raw 5E0064 Clock Setting
+    device_id: lc231_controller
+    disabled_by_default: true
+
+  event_metadata_raw:
+    name: Raw 5827D7 Event Metadata
+    device_id: lc231_controller
+    disabled_by_default: true
+
+  alarm_settings_raw:
+    name: Raw 570004 Alarm Reset Settings
+    device_id: lc231_controller
+    disabled_by_default: true
+
+  live_1_extra_raw:
+    name: "! Pump 1 Electrical Extras (570045)"
+    device_id: lc231_controller
+    disabled_by_default: true
+
+  live_2_extra_raw:
+    name: "! Pump 2 Electrical Extras (570085)"
+    device_id: lc231_controller
+    disabled_by_default: true
+
+  power_factor_1_raw:
+    name: "! Pump 1 Power Factor Trailer (570047)"
+    device_id: lc231_controller
+    disabled_by_default: true
+
+  power_factor_2_raw:
+    name: "! Pump 2 Power Factor Trailer (570087)"
+    device_id: lc231_controller
+    disabled_by_default: true
+
+  other_electrical_raw:
+    name: "! Record 5D0096"
+    device_id: lc231_controller
+    disabled_by_default: true
 
   high_level_after_run_time:
     name: High-Level After-Run Time
@@ -174,8 +409,9 @@ grundfos_lc231:
     disabled_by_default: true
 
   rtc_unidentified_byte_10:
-    name: RTC Unidentified Byte 10
+    name: "? RTC Weekday Code (Byte 10)"
     device_id: lc231_controller
+    disabled_by_default: true
 
   automatic_time_setting:
     name: Automatic Time Setting
@@ -238,6 +474,10 @@ grundfos_lc231:
   pump_1_live_voltage:
     name: Pump 1 Live Voltage
     device_id: lc231_controller
+    filters:
+      - or:
+          - delta: 1.0
+          - throttle: 60s
 
   pump_1_live_current:
     name: Pump 1 Live Current
@@ -317,6 +557,10 @@ grundfos_lc231:
   pump_2_live_voltage:
     name: Pump 2 Live Voltage
     device_id: lc231_controller
+    filters:
+      - or:
+          - delta: 1.0
+          - throttle: 60s
 
   pump_2_live_current:
     name: Pump 2 Live Current
@@ -379,6 +623,183 @@ grundfos_lc231:
     name: Last Warning Time
     device_id: lc231_controller
 
+  unit_address:
+    name: GENI Unit Address
+    device_id: lc231_controller
+
+  unit_family:
+    name: GENI Unit Family
+    device_id: lc231_controller
+
+  unit_type:
+    name: GENI Unit Type
+    device_id: lc231_controller
+
+  unit_version:
+    name: GENI Unit Version
+    device_id: lc231_controller
+
+  production_year:
+    name: Production Year
+    device_id: lc231_controller
+
+  production_week:
+    name: Production Week
+    device_id: lc231_controller
+
+  system_power:
+    name: System Power
+    device_id: lc231_controller
+
+  run_power_evidence:
+    name: Run Power Evidence
+    device_id: lc231_controller
+
+  system_power_candidate:
+    name: "? System Power 570001"
+    device_id: lc231_controller
+
+  runtime_difference:
+    name: Pump Runtime Difference
+    device_id: lc231_controller
+
+  fault_warning:
+    name: "? Fault Summary Warning"
+    device_id: lc231_controller
+
+  fault_alarm:
+    name: "? Fault Summary Alarm"
+    device_id: lc231_controller
+
+  fault_priority:
+    name: "? Fault Summary Priority"
+    device_id: lc231_controller
+
+  latest_event_id:
+    name: Latest Controller Event ID
+    device_id: lc231_controller
+
+  alarm_occurrences:
+    name: Alarm Occurrences
+    device_id: lc231_controller
+
+  warning_occurrences:
+    name: Warning Occurrences
+    device_id: lc231_controller
+
+  history_gaps:
+    name: Event History Gaps
+    device_id: lc231_controller
+
+  panel_lock_mode:
+    name: "? Panel Lock Mode"
+    device_id: lc231_controller
+
+  pin_mode:
+    name: "? PIN Lock Mode"
+    device_id: lc231_controller
+    disabled_by_default: true
+
+  pump_1_power_candidate:
+    name: "? Pump 1 Power 570001"
+    device_id: lc231_controller
+
+  pump_2_power_candidate:
+    name: "? Pump 2 Power 570001"
+    device_id: lc231_controller
+
+  pump_1_average_cycle_duration:
+    name: Pump 1 Lifetime Mean Run Duration
+    device_id: lc231_controller
+
+  pump_2_average_cycle_duration:
+    name: Pump 2 Lifetime Mean Run Duration
+    device_id: lc231_controller
+
+  pump_1_average_run_power:
+    name: Pump 1 Lifetime Mean Running Power
+    device_id: lc231_controller
+
+  pump_2_average_run_power:
+    name: Pump 2 Lifetime Mean Running Power
+    device_id: lc231_controller
+
+  pump_1_energy_per_start:
+    name: Pump 1 Lifetime Energy per Start
+    device_id: lc231_controller
+
+  pump_2_energy_per_start:
+    name: Pump 2 Lifetime Energy per Start
+    device_id: lc231_controller
+
+  monitoring_available:
+    name: LC-231 Monitoring Available
+
+  panel_locked:
+    name: "? Panel Locked"
+    device_id: lc231_controller
+
+  dst_active:
+    name: "? Daylight Saving Active"
+    device_id: lc231_controller
+
+  season:
+    name: "? Clock Season"
+    device_id: lc231_controller
+
+  fault_summary:
+    name: Raw 580019 Fault Summary
+    device_id: lc231_controller
+    disabled_by_default: true
+
+  history_status:
+    name: Event History Status
+    device_id: lc231_controller
+
+  controller_event:
+    name: Controller Event
+    device_id: lc231_controller
+
+  event_page_1:
+    name: Event History Page 1
+    device_id: lc231_controller
+    disabled_by_default: true
+
+  event_page_2:
+    name: Event History Page 2
+    device_id: lc231_controller
+    disabled_by_default: true
+
+  event_page_3:
+    name: Event History Page 3
+    device_id: lc231_controller
+    disabled_by_default: true
+
+  event_page_4:
+    name: Event History Page 4
+    device_id: lc231_controller
+    disabled_by_default: true
+
+  event_page_5:
+    name: Event History Page 5
+    device_id: lc231_controller
+    disabled_by_default: true
+
+  event_page_6:
+    name: Event History Page 6
+    device_id: lc231_controller
+    disabled_by_default: true
+
+  event_page_7:
+    name: Event History Page 7
+    device_id: lc231_controller
+    disabled_by_default: true
+
+  event_page_8:
+    name: Event History Page 8
+    device_id: lc231_controller
+    disabled_by_default: true
+
   product_type:
     name: Product Type
     device_id: lc231_controller
@@ -432,27 +853,27 @@ grundfos_lc231:
     device_id: lc231_controller
 
   level_control_prefix_raw:
-    name: Level Control Prefix Raw
+    name: "! Level Control Prefix (5A0000)"
     device_id: lc231_controller
 
   clock_record_5e0000_raw:
-    name: Clock Record 5E0000 Raw
+    name: "! Setting 5E0000"
     device_id: lc231_controller
 
   clock_record_5e0001_raw:
-    name: Clock Record 5E0001 Raw
+    name: "! Setting 5E0001"
     device_id: lc231_controller
 
   clock_record_5e0002_raw:
-    name: Clock Record 5E0002 Raw
+    name: Raw 5E0002 Panel Lock
     device_id: lc231_controller
 
   clock_record_5e0003_raw:
-    name: Clock Record 5E0003 Raw
+    name: Raw 5E0003 PIN Lock
     device_id: lc231_controller
 
   clock_record_5e0004_raw:
-    name: Clock Record 5E0004 Raw
+    name: "! Setting 5E0004"
     device_id: lc231_controller
 
 sensor:
@@ -465,8 +886,11 @@ sensor:
     entity_category: diagnostic
     disabled_by_default: true
 
+# Device Information is static. Ignore ESPHome's empty value on GATT
+# close and repeated reads of the same value during reconnection.
 text_sensor:
   - platform: ble_client
+    id: lc231_manufacturer
     name: Manufacturer
     device_id: lc231_controller
     ble_client_id: ble_client_id
@@ -474,8 +898,13 @@ text_sensor:
     characteristic_uuid: 2A29
     update_interval: never
     entity_category: diagnostic
+    filters:
+      - lambda: |-
+          if (x.empty() || x == id(lc231_manufacturer).state) return {};
+          return x;
 
   - platform: ble_client
+    id: lc231_model_number
     name: Model Number
     device_id: lc231_controller
     ble_client_id: ble_client_id
@@ -483,8 +912,13 @@ text_sensor:
     characteristic_uuid: 2A24
     update_interval: never
     entity_category: diagnostic
+    filters:
+      - lambda: |-
+          if (x.empty() || x == id(lc231_model_number).state) return {};
+          return x;
 
   - platform: ble_client
+    id: lc231_hardware_revision
     name: Hardware Revision
     device_id: lc231_controller
     ble_client_id: ble_client_id
@@ -492,8 +926,13 @@ text_sensor:
     characteristic_uuid: 2A27
     update_interval: never
     entity_category: diagnostic
+    filters:
+      - lambda: |-
+          if (x.empty() || x == id(lc231_hardware_revision).state) return {};
+          return x;
 
   - platform: ble_client
+    id: lc231_firmware_revision
     name: Firmware Revision
     device_id: lc231_controller
     ble_client_id: ble_client_id
@@ -501,8 +940,13 @@ text_sensor:
     characteristic_uuid: 2A26
     update_interval: never
     entity_category: diagnostic
+    filters:
+      - lambda: |-
+          if (x.empty() || x == id(lc231_firmware_revision).state) return {};
+          return x;
 
   - platform: ble_client
+    id: lc231_software_revision
     name: Software Revision
     device_id: lc231_controller
     ble_client_id: ble_client_id
@@ -510,6 +954,10 @@ text_sensor:
     characteristic_uuid: 2A28
     update_interval: never
     entity_category: diagnostic
+    filters:
+      - lambda: |-
+          if (x.empty() || x == id(lc231_software_revision).state) return {};
+          return x;
 
 switch:
   # Keep the existing entity name for automations. This controls the receiver's BLE radio.

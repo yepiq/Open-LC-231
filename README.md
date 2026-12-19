@@ -19,7 +19,8 @@ Known today:
 - The frame structure, length field, addressing, and CRC are understood.
 - Several read-only data objects have been identified for controller runtime,
   water level, pump counters, pump runtime, mains voltage, live and last-run
-  electrical values, controller time, configuration, and event history.
+  electrical values, cumulative system and pump energy, controller time,
+  configuration, and event history.
 - Comparisons with Grundfos GO, an exported profile snapshot, official Modbus
   terminology, and natural controller operation provide semantic oracles for
   those fields.
@@ -36,6 +37,8 @@ Known today:
   the inactive logic-state representation and CIO1's 4-20 mA level input.
 - Product metadata can be read through individual strings, a segmented
   identification object, and grouped unit-family/type/version data items.
+- The ESPHome receiver publishes live status, counters, configuration and
+  event history. It also exposes provisional readings for comparison.
 - Initial BLE commissioning uses the controller's button-triggered advertising
   window, and bidirectional vendor traffic requires a paired connection.
 
@@ -45,9 +48,6 @@ Still unknown or incomplete:
   states and installations; substantial portions of the payloads remain unnamed.
 - The Python client provides a one-shot read-only dump; it is not a long-running
   monitor or control client.
-- The ESPHome component currently exposes the confirmed water-level, pump,
-  electrical, runtime, counter, control-selection, alarm, warning, and event
-  fields as Home Assistant entities.
 - No write or pump-control operation is considered safe for implementation.
 
 ## Python Dump Client
@@ -89,6 +89,20 @@ written under the ignored `.local/dumps/` directory by default. The dump can
 contain controller- and installation-specific identifiers and should be
 reviewed before sharing.
 
+Each dump includes an `evidence` section. To apply the current checks to
+saved dumps and GO snapshots offline, run
+
+```sh
+./open-lc-231.py --evidence .local/dumps/*.json PumpProfileSnapshot.gfpss
+```
+
+This prints one report per file in input order without opening Bluetooth.
+It checks the original request and reply frames or the snapshot's object
+metadata. A missing comparison means the evidence was insufficient.
+`counterexamples` lists the comparisons that failed. In addition to the
+receiver checks below, the Python client compares the eight possible
+terminal descriptors (`520400` through `520407`) with their expected order.
+
 ## ESPHome
 
 [`open-lc-231.yaml`](open-lc-231.yaml) is a complete example for the M5Stack
@@ -112,7 +126,8 @@ The receiver exposes two devices through one ESPHome integration.
 - **Open LC-231** contains the receiver's network, firmware, Bluetooth and
   protocol diagnostics. Its optional diagnostic entities include BLE RSSI,
   reconnections since boot, reply timeouts and the age of the last successful
-  water-level and pump-state poll. The receiver samples that age every 10 seconds.
+  water-level and pump-state poll. It reports that age every 10 seconds
+  while polling and every five minutes during a prolonged disconnect.
 - **Grundfos LC-231** is the physical controller reached via the receiver.
   It contains both pumps, water level, electrical measurements, alarms,
   settings, event history and product information, including the standard BLE
@@ -124,14 +139,167 @@ the substitutions at the top of the example.
 | Default interval | Readings |
 | --- | --- |
 | 2 seconds | Water level, pump states and live electrical measurements |
-| 30 seconds | Active alarms and warnings, pump modes and counters, controller clock, temperatures and mains voltage |
-| 5 minutes | Latest event ID, with a 40-record history scan on first connection or when the ID changes |
-| Once per connection | Identification, static settings and most clock records |
+| 30 seconds | Active conditions, pump modes and counters, energy, controller time, electrical readings, CIO1, terminal states and limit records |
+| 5 minutes | Panel and other settings, possible service times and history metadata. Scan all 40 slots after connecting and when the latest ID or count changes. |
+| Once per connection | Identification, clock settings, input configuration, motor protection and other static settings |
 
 Live polling continues between history reads. A timed-out request clears
 the affected live readings. A disconnect clears all live readings, including
 operating modes, active alarm and warning codes and controller local time.
 Counters, settings and previously read event history remain available.
+Energy counters start unknown after a reboot and wait for a valid reading.
+The five BLE Device Information texts retain the last nonempty value
+across disconnects and suppress repeated values.
+
+The example filters water level and live motor voltages after polling.
+Level changes greater than 10 mm and voltage changes greater than 1 V pass immediately.
+For smaller changes, the example also passes a level sample every 30
+seconds and a voltage sample per pump every 60 seconds. Missing values
+and the first fresh samples after recovery pass immediately. The filters
+do not apply to pump running flags, power, energy or alarm states.
+
+### Bluetooth recovery
+
+The receiver can reconnect on the next advertisement after a healthy
+connection drops. Failed connections and incomplete setup attempts hold
+off further attempts for 5, 10, 20, 40, 80, 160 and then 300 seconds.
+Three consecutive unanswered requests also cause a disconnect. A negative
+protocol reply counts as an answer. Fresh level, alarm and warning readings
+reset the retry delay.
+
+After three consecutive failures the receiver restarts Bluetooth once the
+client is idle. Further automatic restarts are limited to one every 30
+minutes. This affects the whole BLE interface, including any other BLE
+clients. The receiver preserves its bond and stays on Ethernet. Manually
+turning the BLE switch off cancels the retry and keeps Bluetooth off.
+
+**LC-231 Protocol Status** retains the failure during retries, including
+the BLE reason code on authentication failure. Error and timeout counters
+accumulate locally and report changes at most once per minute.
+
+### Monitoring and alarm recovery
+
+**LC-231 Monitoring Available** on the receiver requires fresh water level,
+alarm and warning readings. The BLE connection alone cannot establish
+this. A failed read or disconnect invalidates the affected readings.
+If polling stalls, each reading expires after twice its polling interval
+plus five seconds (9 seconds for level and 65 seconds for conditions by
+default). An unknown alarm state provides no assurance that the alarm cleared.
+
+Use the [Home Assistant State changed trigger](https://www.home-assistant.io/triggers/state/)
+with `to: "on"` and no `from` for **Alarm** and **Warning**. This includes
+recovery from `unknown` or `unavailable`. A condition can arrive before
+the other readings make monitoring available. Track loss of monitoring
+separately.
+
+An alarm can appear and clear entirely between polls. The receiver checks
+the controller's history for these events. It accepts a scan only when
+all expected IDs are present and the metadata is stable. The first valid
+scan establishes a baseline without announcing old events.
+
+- **Alarm Occurrences** and **Warning Occurrences** count new appearances
+  since that baseline. Clearances do not increment the counters.
+- **Controller Event** publishes one new record per second in chronological
+  order after Home Assistant completes its initial API synchronization. It
+  has no value before the first new record. The format is
+  `id,condition,code,source,device,local_epoch_seconds,detail`. Conditions
+  1/2 mean alarm appeared/cleared and 3/4 mean warning appeared/cleared.
+  The [event log](docs/protocol.md#event-log) explains the local clock.
+- **Latest Controller Event ID**, **Last Alarm** and **Last Warning** describe
+  the last complete scan. Optional **Event History Page 1** through **8**
+  provide up to five records each, newest first, separated by `|`.
+- **Event History Status** shows scan progress. An incomplete scan is
+  retried after 30 seconds by default. **Event History Gaps** increases
+  when the 40-slot ring cannot cover the backlog or an ID jump looks
+  like a reset. Missing events cannot be reconstructed.
+
+The receiver saves counters and read and publication positions in ESPHome
+preferences per controller address. Writes are buffered and the API does
+not acknowledge automation delivery. Deduplicate by controller, event ID
+and timestamp, and reconcile counts after outages. History can describe
+an earlier incident even when the live state is clear.
+
+### Product and pump readings
+
+The product header gives the GENI unit address, family, type and version,
+production year and week, and serial number. The serial number stays in
+the existing text entity to preserve every digit.
+
+**System Power** sums the two live motor readings. **Pump Runtime Difference**
+is Pump 1 lifetime minutes minus Pump 2 lifetime minutes. A small difference
+is consistent with runtime balancing, but the alternation rule is unknown.
+Each pump exposes three lifetime averages when the denominator is nonzero.
+
+| Reading | Calculation |
+| --- | --- |
+| Mean Run Duration | Runtime in seconds / starts |
+| Mean Running Power | Energy in joules / runtime in seconds |
+| Energy per Start | Energy in watt-hours / starts |
+
+**Mains Phase-to-Phase Voltage Copy** repeats the line-to-line estimate
+on the observed three-phase connection with neutral. Both fields equal
+the phase-to-neutral value multiplied by √3. They cannot show imbalance
+between phases.
+
+### Reading the diagnostic names
+
+| Prefix | Meaning | Example |
+| --- | --- | --- |
+| `?` | A proposed interpretation that still needs confirmation | `? Pump 2 Stop Level` |
+| `!` | A field or fragment whose meaning is unknown | `! RTC Byte 8` |
+| `Raw` | Hexadecimal bytes for comparison with decoded readings | `Raw 570001 Energy` |
+
+The six-digit numbers identify objects in the [protocol reference](docs/protocol.md).
+Some hex records are fully understood, such as the DST schedule. Others
+combine known and uncertain fields. For example, `570001` contains three
+confirmed energy counters alongside three possible power readings.
+Keep provisional readings out of control decisions.
+
+The receiver exposes the clock's weekday and season interpretations by
+default. The corresponding numeric codes (bytes 10 and 11) are optional
+diagnostics. The two enabled `Raw` records, `5E0002` and `5E0003`, may
+contain panel access codes. Keep these records and their exports private.
+
+### Energy and evidence checks
+
+**System Energy**, **Pump 1 Energy** and **Pump 2 Energy** are cumulative
+kWh readings. For a combined total, use System Energy alone or sum the
+two pumps. Adding all three would count the same energy twice. These are
+new entities so that old temperature statistics stay separate. The three
+former temperature readings came from partial reads of these energy counters.
+
+**? System Power 570001**, **? Pump 1 Power 570001** and **? Pump 2 Power 570001**
+may report watts. While live power is positive, the receiver takes an
+extra sample at most once every ten seconds. **Run Power Evidence** retains
+the most recent comparison. Allow for changes between sequential reads.
+
+The receiver tests the relationships described in the
+[protocol reference](docs/protocol.md) using normal read-only polling.
+
+- Inside **LC-231 Evidence Checks**, the symbols report test results.
+  `?` means untested, `+` means agreement so far and `!` marks a
+  disagreement since boot.
+- **LC-231 Last Counterexample** shows the object ID, check and hex payload
+  for the most recent check to fail for the first time. It has no initial value.
+- **RTC Weekday Evidence** tracks byte 10 by weekday, Monday through Sunday.
+  `-` means unseen, `0` or `1` is the observed value and `!` marks conflicting
+  or unexpected values. The predicted pattern is `1111100`.
+
+| Checks | Comparison |
+| --- | --- |
+| `energy` | Valid counters and system energy equal to both pumps combined |
+| `clock` | Valid calendar and ISO weekday, expected zero bytes and clock-setting fraction in range when available |
+| `weekday`, `season` | RTC bytes 10 and 11 against the calendar and configured daylight-saving schedule |
+| `voltage` | Both phase-to-phase fields agree, with a √3 check for mains code 3 |
+| `CIO1`, `limit1`, `limit2` | Reported input configuration bytes against the configured CIO1 range and codes |
+| `motor1`, `motor2` | Each motor protection record against its longer counterpart |
+| `counter1`, `counter2` | Controller counter against its copy in each pump record |
+| `service` | Both possible service intervals in hours against the corresponding values in minutes |
+
+Agreement supports a relationship without proving what the fields mean.
+The summaries survive BLE reconnects and reset when the receiver reboots.
+Enable the relevant raw diagnostics in Home Assistant if you want to retain
+their history. Retention depends on your recorder settings.
 
 ### Using Grundfos GO
 
@@ -169,21 +337,27 @@ and press **Replay Boot Logs** to see saved warnings and errors. The first
 press stops capture. The saved messages remain available until reboot. Keep
 logs private because they can contain device identifiers.
 
-### Frame reader and polling tests
+### Offline tests
 
 The [frame reader test](tests/geni_frame_test.cpp) uses synthetic packets and
 ESPHome's frame reader. The [polling test](tests/geni_poll_test.cpp) checks
-request ordering, interrupted history scans and timer wraparound. Run both from
-the repository root with a C++20 compiler and ESPHome installed in the active
-Python environment.
+request ordering, interrupted history scans and timer wraparound. The
+[observation tests](tests/observations_test.cpp) cover energy, calendar
+calculations and evidence retention. The [history tests](tests/history_test.cpp)
+cover baselines, missing and duplicate records, overflow, replay and ID
+rollover. The [link recovery test](tests/link_recovery_test.cpp) checks
+retry limits, repeated disconnect callbacks, manual cancellation and
+timer rollover. Run from the repository root with a
+C++20 compiler and ESPHome installed in the active Python environment.
 
 ```sh
 esphome_include=$(python -c 'from pathlib import Path; import esphome; print(Path(esphome.__file__).resolve().parent.parent)')
 test_dir=$(mktemp -d)
-for test in geni_frame geni_poll; do
+for test in geni_frame geni_poll observations history link_recovery; do
   c++ -std=c++20 -I. -isystem "$esphome_include" "tests/${test}_test.cpp" -o "$test_dir/$test" &&
     "$test_dir/$test" || exit 1
 done
+python -m unittest discover -s tests -v
 ```
 
 ## Documentation

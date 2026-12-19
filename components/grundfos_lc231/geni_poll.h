@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include "geni_frame.h"
 
 namespace esphome::grundfos_lc231 {
@@ -14,15 +15,19 @@ inline constexpr RequestSpec SESSION_REQUESTS[] = {
     {RequestKind::STRING, 0x32, -1, 0, -1},
     {RequestKind::STRING, 0x34, -1, 0, -1},
     {RequestKind::STRING, 0x3A, -1, 0, -1},
+    {RequestKind::IDENTIFICATION, 0x59000F, 0, 0, 46},
     {RequestKind::OBJECT, 0x5A0000, 0x0000, 0xED05, 37},
     {RequestKind::OBJECT, 0x560001, 0x0000, 0xE301, 4},
     {RequestKind::OBJECT, 0x5B0001, 0x0001, 0x0301, 3},
     {RequestKind::OBJECT, 0x5B0002, 0x0001, 0x7C01, 9},
-    {RequestKind::OBJECT, 0x5E0000, 0x0001, 0x0801, 2},
-    {RequestKind::OBJECT, 0x5E0001, 0x0001, 0x0B01, 2},
-    {RequestKind::OBJECT, 0x5E0002, 0x0001, 0x0D01, 3},
-    {RequestKind::OBJECT, 0x5E0003, 0x0001, 0x0D01, 7},
-    {RequestKind::OBJECT, 0x5E0004, 0x0001, 0x1701, 1},
+    {RequestKind::OBJECT, 0x520800, 0x0000, 0xEE01, 16},
+    {RequestKind::OBJECT, 0x570004, 0x0000, 0xFB01, 11},
+    {RequestKind::OBJECT, 0x570007, 0x0001, 0x1301, 25},
+    {RequestKind::OBJECT, 0x570074, 0x0001, 0x0701, 15},
+    {RequestKind::OBJECT, 0x570075, 0x0001, 0x1501, 16},
+    {RequestKind::OBJECT, 0x5700B4, 0x0001, 0x0701, 15},
+    {RequestKind::OBJECT, 0x5700B5, 0x0001, 0x1501, 16},
+    {RequestKind::OBJECT, 0x5D0041, 0x0000, 0xF901, 7},
     {RequestKind::OBJECT, 0x5E0064, 0x0001, 0x4101, 10},
     {RequestKind::OBJECT, 0x5E0066, 0x0001, 0x4301, 10},
     {RequestKind::OBJECT, 0x5E0067, 0x0002, 0x4D01, 2},
@@ -37,6 +42,9 @@ inline constexpr RequestSpec FAST_REQUESTS[] = {
 };
 
 inline constexpr RequestSpec REGULAR_REQUESTS[] = {
+    {RequestKind::OBJECT, 0x580000, 0x0002, 0x3A01, -1},
+    {RequestKind::OBJECT, 0x58000B, 0x0002, 0x3A01, -1},
+    {RequestKind::OBJECT, 0x580019, 0x0001, 0x0A02, 10},
     {RequestKind::OBJECT, 0x560000, 0x0000, 0xE401, 6},
     {RequestKind::OBJECT, 0x520C00, 0x0000, 0xF502, 21},
     {RequestKind::OBJECT, 0x570001, 0x0000, 0xE801, 38},
@@ -49,8 +57,26 @@ inline constexpr RequestSpec REGULAR_REQUESTS[] = {
     {RequestKind::OBJECT, 0x5D00D3, 0x0001, 0x1103, 12},
     {RequestKind::OBJECT, 0x5D00D4, 0x0001, 0x1103, 12},
     {RequestKind::OBJECT, 0x5E0065, 0x0001, 0x4201, 12},
-    {RequestKind::OBJECT, 0x580000, -1, 0x3A01, -1},
-    {RequestKind::OBJECT, 0x58000B, -1, 0x3A01, -1},
+    {RequestKind::OBJECT, 0x560069, 0x0000, 0xD901, 19},
+    {RequestKind::OBJECT, 0x56006A, 0x0000, 0xD901, 19},
+    {RequestKind::OBJECT, 0x5D0096, 0x0003, 0xB001, 24},
+    {RequestKind::OBJECT, 0x520C01, 0x0000, 0xD301, 1},
+    {RequestKind::OBJECT, 0x520C02, 0x0000, 0xD301, 1},
+    {RequestKind::OBJECT, 0x520C03, 0x0000, 0xD301, 1},
+    {RequestKind::OBJECT, 0x520C04, 0x0000, 0xD301, 1},
+    {RequestKind::OBJECT, 0x520C05, 0x0000, 0xD301, 1},
+    {RequestKind::OBJECT, 0x520C06, 0x0000, 0xD301, 1},
+    {RequestKind::OBJECT, 0x520C07, 0x0000, 0xD301, 1},
+};
+
+inline constexpr RequestSpec SLOW_REQUESTS[] = {
+    {RequestKind::OBJECT, 0x5E0000, 0x0001, 0x0801, 2},
+    {RequestKind::OBJECT, 0x5E0001, 0x0001, 0x0B01, 2},
+    {RequestKind::OBJECT, 0x5E0002, 0x0001, 0x0D01, -1},
+    {RequestKind::OBJECT, 0x5E0003, 0x0001, 0x0D01, -1},
+    {RequestKind::OBJECT, 0x5E0004, 0x0001, 0x1701, 1},
+    {RequestKind::OBJECT, 0x5D0044, 0x0000, 0xFA01, 18},
+    {RequestKind::OBJECT, 0x5827D7, 0x0000, 0xF301, 7},
 };
 
 inline constexpr uint32_t HISTORY_FIRST = 0x5827D8;
@@ -74,6 +100,7 @@ class PollSchedule {
   }
 
   void start_history() { history_ = HISTORY_FIRST; }
+  void retry_history(uint32_t now) { next_slow_ = now + std::min(slow_interval, uint32_t{30000}); }
 
   std::optional<RequestSpec> next(uint32_t now) {
     // When the link is slower than a fast batch, let background work advance too.
@@ -103,12 +130,13 @@ class PollSchedule {
       if (history_ <= HISTORY_LAST)
         return RequestSpec{RequestKind::OBJECT, history_++, 0x0000, 0xF402, 13};
       history_ = 0;
-      return RequestSpec{RequestKind::EVENT_SCAN_COMPLETE, 0, 0, 0, 0};
+      return RequestSpec{RequestKind::VERIFY_HISTORY, 0x5827D7, 0x0000, 0xF301, 7};
     }
 
     if (due(now, next_slow_)) {
+      background_ = SLOW_REQUESTS;
       next_slow_ = now + slow_interval;
-      return RequestSpec{RequestKind::OBJECT, 0x5827D7, 0x0000, 0xF301, 7};
+      return take_(background_);
     }
     return std::nullopt;
   }

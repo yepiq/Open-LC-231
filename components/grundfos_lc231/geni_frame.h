@@ -12,7 +12,8 @@ namespace esphome::grundfos_lc231 {
 enum class RequestKind : uint8_t {
   OBJECT = 0,
   STRING,
-  EVENT_SCAN_COMPLETE,
+  VERIFY_HISTORY,
+  IDENTIFICATION,
 };
 
 struct RequestSpec {
@@ -48,6 +49,21 @@ inline bool valid_geni_frame(std::span<const uint8_t> frame) {
          read_be16(frame.data() + frame.size() - 2) == geni_crc16(frame.data() + 1, frame.size() - 3);
 }
 
+// Short Class 10 responses have either a negative GENI acknowledgement
+// naming the data ID or an acknowledged request with an object-level failure.
+inline const char *negative_reply(std::span<const uint8_t> frame, const RequestSpec &request) {
+  if (request.kind == RequestKind::STRING || frame.size() != 9 || frame[0] != 0x24 ||
+      frame[2] != 0xF8 || frame[3] != 0xE7 || frame[4] != 10)
+    return nullptr;
+  if (frame[5] == 0x81 && frame[6] == (request.id >> 16))
+    return "Unknown data item";
+  if (frame[5] == 1 && frame[6] == 4)
+    return "Operation failed";
+  if (frame[5] == 1 && frame[6] == 2)
+    return "Controller busy";
+  return nullptr;
+}
+
 // A complete, CRC-checked frame may belong to another exchange. Replies do not echo the requested ID.
 inline std::optional<std::span<const uint8_t>> match_reply(std::span<const uint8_t> frame, const RequestSpec &request) {
   if (frame.size() < 8 || frame[0] != 0x24 || frame[2] != 0xF8 || frame[3] != 0xE7)
@@ -60,8 +76,17 @@ inline std::optional<std::span<const uint8_t>> match_reply(std::span<const uint8
     return frame.subspan(6, encoded_length - 1);
   }
 
-  if (request.kind != RequestKind::OBJECT || frame.size() < 15 || frame[4] != 0x0A ||
-      frame[5] != frame.size() - 8 || frame[10] != 0 || frame[11] != 0)
+  if (frame.size() < 9 || frame[4] != 0x0A || frame[5] > 0x3F || frame[5] != frame.size() - 8 || frame[6] != 0)
+    return std::nullopt;
+  if (request.kind == RequestKind::IDENTIFICATION) {
+    if (request.id == 0x59000F && frame.size() == 61 && read_be16(&frame[7]) == 0x0105 &&
+        frame[9] == 3 && read_be16(&frame[10]) == 0 && frame[12] == 123)
+      return frame.subspan(13, 46);
+    if ((request.id == 0x590010 && frame.size() == 61) || (request.id == 0x590011 && frame.size() == 34))
+      return frame.subspan(7, frame.size() - 9);
+    return std::nullopt;
+  }
+  if (frame.size() < 15 || frame[10] != 0 || frame[11] != 0)
     return std::nullopt;
   const size_t length = frame[12];
   if (frame.size() != length + 15 || (request.expected_meta >= 0 && read_be16(&frame[6]) != request.expected_meta) ||
