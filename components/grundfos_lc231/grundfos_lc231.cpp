@@ -7,6 +7,7 @@
 #include <ctime>
 
 #include "esphome/components/esp32_ble_tracker/esp32_ble_tracker.h"
+#include "esphome/core/controller_registry.h"
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 
@@ -55,105 +56,60 @@ static uint8_t transition_day(uint16_t year, uint8_t month, uint8_t weekday, uin
   return day <= month_days ? day : 0;
 }
 
-static const RequestSpec IDENTIFICATION_REQUESTS[] = {
-    {RequestKind::STRING, 0x01, -1, 0, -1},
-    {RequestKind::STRING, 0x08, -1, 0, -1},
-    {RequestKind::STRING, 0x09, -1, 0, -1},
-    {RequestKind::STRING, 0x0A, -1, 0, -1},
-    {RequestKind::STRING, 0x11, -1, 0, -1},
-    {RequestKind::STRING, 0x14, -1, 0, -1},
-    {RequestKind::STRING, 0x32, -1, 0, -1},
-    {RequestKind::STRING, 0x34, -1, 0, -1},
-    {RequestKind::STRING, 0x3A, -1, 0, -1},
-};
-
-static const RequestSpec SESSION_SNAPSHOT_REQUESTS[] = {
-    {RequestKind::OBJECT, 0x5A0000, 0x0000, 0xED05, 37},
-    {RequestKind::OBJECT, 0x560001, 0x0000, 0xE301, 4},
-    {RequestKind::OBJECT, 0x5B0001, 0x0001, 0x0301, 3},
-    {RequestKind::OBJECT, 0x5B0002, 0x0001, 0x7C01, 9},
-    {RequestKind::OBJECT, 0x5E0000, 0x0001, 0x0801, 2},
-    {RequestKind::OBJECT, 0x5E0001, 0x0001, 0x0B01, 2},
-    {RequestKind::OBJECT, 0x5E0002, 0x0001, 0x0D01, 3},
-    {RequestKind::OBJECT, 0x5E0003, 0x0001, 0x0D01, 7},
-    {RequestKind::OBJECT, 0x5E0004, 0x0001, 0x1701, 1},
-    {RequestKind::OBJECT, 0x5E0064, 0x0001, 0x4101, 10},
-    {RequestKind::OBJECT, 0x5E0066, 0x0001, 0x4301, 10},
-    {RequestKind::OBJECT, 0x5E0067, 0x0002, 0x4D01, 2},
-};
-
-static const RequestSpec FAST_REQUESTS[] = {
-    {RequestKind::OBJECT, 0x5A0003, 0x0001, 0x0901, 13},
-    {RequestKind::OBJECT, 0x570045, 0x0001, 0x0002, 41},
-    {RequestKind::OBJECT, 0x570047, 0x0002, 0x6801, 8},
-    {RequestKind::OBJECT, 0x570085, 0x0001, 0x0002, 41},
-    {RequestKind::OBJECT, 0x570087, 0x0002, 0x6801, 8},
-};
-
-static const RequestSpec REGULAR_REQUESTS[] = {
-    {RequestKind::OBJECT, 0x560000, 0x0000, 0xE401, 6},
-    {RequestKind::OBJECT, 0x520C00, 0x0000, 0xF502, 21},
-    {RequestKind::OBJECT, 0x570001, 0x0000, 0xE801, 38},
-    {RequestKind::OBJECT, 0x5D0000, 0x0000, 0xF701, 12},
-    {RequestKind::OBJECT, 0x5D0001, 0x0000, 0xF802, 28},
-    {RequestKind::OBJECT, 0x5D0002, 0x0000, 0xF802, 28},
-    {RequestKind::OBJECT, 0x5D0051, 0x0001, 0x6001, 12},
-    {RequestKind::OBJECT, 0x5D0052, 0x0001, 0x6001, 12},
-    {RequestKind::OBJECT, 0x5D0093, 0x0001, 0x1403, 13},
-    {RequestKind::OBJECT, 0x5D00D3, 0x0001, 0x1103, 12},
-    {RequestKind::OBJECT, 0x5D00D4, 0x0001, 0x1103, 12},
-    {RequestKind::OBJECT, 0x5E0065, 0x0001, 0x4201, 12},
-};
-
-static const RequestSpec SLOW_REQUESTS[] = {
-    {RequestKind::OBJECT, 0x580000, -1, 0x3A01, -1},
-    {RequestKind::OBJECT, 0x58000B, -1, 0x3A01, -1},
-    {RequestKind::OBJECT, 0x5827D7, 0x0000, 0xF301, 7},
-};
-
 void GrundfosLC231Component::setup() {
   this->publish_binary_(CONNECTED, false);
   this->publish_sensor_(PROTOCOL_ERRORS, 0);
+  this->publish_sensor_(RECONNECTIONS, 0);
+  this->publish_sensor_(REPLY_TIMEOUTS, 0);
   this->publish_text_(PROTOCOL_STATUS, "Disconnected");
 }
 
 void GrundfosLC231Component::dump_config() {
   ESP_LOGCONFIG(TAG, "Grundfos LC-231:");
-  ESP_LOGCONFIG(TAG, "  Fast update interval: %" PRIu32 " ms", this->fast_update_interval_);
-  ESP_LOGCONFIG(TAG, "  Regular update interval: %" PRIu32 " ms", this->regular_update_interval_);
-  ESP_LOGCONFIG(TAG, "  Slow update interval: %" PRIu32 " ms", this->slow_update_interval_);
+  ESP_LOGCONFIG(TAG, "  Fast update interval: %" PRIu32 " ms", this->polls_.fast_interval);
+  ESP_LOGCONFIG(TAG, "  Regular update interval: %" PRIu32 " ms", this->polls_.regular_interval);
+  ESP_LOGCONFIG(TAG, "  Slow update interval: %" PRIu32 " ms", this->polls_.slow_interval);
   ESP_LOGCONFIG(TAG, "  Scope: read-only Class 0x07 string and Class 0x0A object requests");
 }
 
 void GrundfosLC231Component::loop() {
   const uint32_t now = millis();
 
-  if (this->notification_registered_ && this->authenticated_ && !this->ready_ &&
-      this->due_(now, this->notify_registered_at_ + 300)) {
-    this->become_ready_();
+  if (this->sensors_[LAST_POLL_AGE] && this->last_poll_at_ && PollSchedule::due(now, this->next_age_update_)) {
+    this->publish_sensor_(LAST_POLL_AGE, (millis_64() - this->last_poll_at_) / 1000);
+    this->next_age_update_ = now + 10000;
+  }
+  if (!esp32_ble::global_ble->is_active())
+    return;
+  if (this->ble_disabled_) {
+    this->ble_disabled_ = false;
+    this->publish_text_(PROTOCOL_STATUS, "Disconnected");
+  }
+  if (this->setup_pending_) {
+    if (this->subscribed_ && this->authenticated_)
+      this->become_ready_();
+    else if (PollSchedule::due(now, this->setup_deadline_))
+      this->fail_setup_("BLE pairing or subscription timed out");
   }
 
-  if (this->request_pending_ && this->due_(now, this->request_deadline_)) {
+  if (this->request_pending_ && PollSchedule::due(now, this->request_deadline_)) {
     // A corrupt LEN may be hiding a complete reply inside a partial frame.
     this->frame_reader_.flush([this](const uint8_t *frame, size_t len) { return this->handle_frame_({frame, len}); });
     this->frame_reader_.reset();
     if (!this->request_pending_)
       return;
-    if (this->is_event_scan_request_(this->pending_request_))
-      this->event_scan_failed_ = true;
-    this->record_error_("Reply timeout for " + this->format_request_id_(this->pending_request_));
-    this->request_pending_ = false;
+    this->publish_sensor_(REPLY_TIMEOUTS, ++this->reply_timeouts_);
+    this->fail_request_("Reply timeout for " + this->format_request_id_(this->pending_request_));
     this->next_request_at_ = now + 500;
   }
 
   if (!this->ready_ || this->request_pending_)
     return;
 
-  if (this->request_queue_.empty())
-    this->schedule_requests_(now);
-
-  if (!this->request_queue_.empty() && this->due_(now, this->next_request_at_))
-    this->send_next_request_();
+  if (PollSchedule::due(now, this->next_request_at_)) {
+    if (auto request = this->polls_.next(now))
+      this->send_request_(*request);
+  }
 }
 
 #ifdef USE_ESP32
@@ -162,21 +118,21 @@ void GrundfosLC231Component::gattc_event_handler(esp_gattc_cb_event_t event, esp
   switch (event) {
     case ESP_GATTC_SEARCH_CMPL_EVT: {
       this->reset_connection_state_();
+      this->setup_pending_ = true;
+      this->setup_deadline_ = millis() + 15000;
       const auto service_uuid = espbt::ESPBTUUID::from_uint16(0xFE5D);
       const uint8_t characteristic_uuid_raw[16] = {0xA9, 0x7B, 0xB8, 0x85, 0x00, 0x1A, 0x28, 0xAA,
                                                     0x2A, 0x43, 0x6E, 0x03, 0xD1, 0xFF, 0x9C, 0x85};
       const auto characteristic_uuid = espbt::ESPBTUUID::from_raw(characteristic_uuid_raw);
       auto *characteristic = this->parent()->get_characteristic(service_uuid, characteristic_uuid);
       if (characteristic == nullptr) {
-        this->record_error_("Vendor characteristic was not discovered");
-        this->node_state = espbt::ClientState::ESTABLISHED;
+        this->fail_setup_("Vendor characteristic was not discovered");
         break;
       }
 
       this->characteristic_handle_ = characteristic->handle;
       if ((characteristic->properties & ESP_GATT_CHAR_PROP_BIT_NOTIFY) == 0) {
-        this->record_error_("Vendor characteristic does not support notifications");
-        this->node_state = espbt::ClientState::ESTABLISHED;
+        this->fail_setup_("Vendor characteristic does not support notifications");
         break;
       }
       if (characteristic->properties & ESP_GATT_CHAR_PROP_BIT_WRITE_NR) {
@@ -184,13 +140,21 @@ void GrundfosLC231Component::gattc_event_handler(esp_gattc_cb_event_t event, esp
       } else if (characteristic->properties & ESP_GATT_CHAR_PROP_BIT_WRITE) {
         this->write_type_ = ESP_GATT_WRITE_TYPE_RSP;
       } else {
-        this->record_error_("Vendor characteristic is not writable");
-        this->node_state = espbt::ClientState::ESTABLISHED;
+        this->fail_setup_("Vendor characteristic is not writable");
         break;
       }
 
+      // ESPHome releases the service cache after registration. Save the handle while it is valid.
+      auto *cccd = this->parent()->get_config_descriptor(this->characteristic_handle_);
+      if (cccd == nullptr) {
+        this->fail_setup_("Vendor notification descriptor was not discovered");
+        break;
+      }
+      this->cccd_handle_ = cccd->handle;
       this->publish_text_(PROTOCOL_STATUS, "Pairing");
-      this->register_for_notifications_();
+      this->notification_registration_pending_ = true;
+      if (this->parent()->register_for_notify(this->characteristic_handle_) != ESP_OK)
+        this->fail_setup_("Could not register vendor notifications");
       break;
     }
 
@@ -199,13 +163,20 @@ void GrundfosLC231Component::gattc_event_handler(esp_gattc_cb_event_t event, esp
         break;
       this->notification_registration_pending_ = false;
       if (param->reg_for_notify.status != ESP_GATT_OK) {
-        this->record_error_("Notification registration failed");
+        this->fail_setup_("Notification registration failed");
         break;
       }
-      this->notification_registered_ = true;
-      this->notify_registered_at_ = millis();
       this->node_state = espbt::ClientState::ESTABLISHED;
-      this->publish_text_(PROTOCOL_STATUS, this->authenticated_ ? "Subscribing" : "Pairing");
+      break;
+
+    case ESP_GATTC_WRITE_DESCR_EVT:
+      // BLEClientBase writes the CCCD asynchronously after REG_FOR_NOTIFY.
+      if (!this->setup_pending_ || this->notification_registration_pending_ || param->write.handle != this->cccd_handle_)
+        break;
+      if (param->write.status != ESP_GATT_OK)
+        this->fail_setup_("Vendor notification subscription failed");
+      else
+        this->subscribed_ = true;
       break;
 
     case ESP_GATTC_NOTIFY_EVT:
@@ -224,25 +195,39 @@ void GrundfosLC231Component::gattc_event_handler(esp_gattc_cb_event_t event, esp
 }
 
 void GrundfosLC231Component::gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param) {
-  if (event != ESP_GAP_BLE_AUTH_CMPL_EVT ||
+  if (event != ESP_GAP_BLE_AUTH_CMPL_EVT || !this->setup_pending_ ||
       !this->parent()->check_addr(param->ble_security.auth_cmpl.bd_addr))
     return;
 
   if (!param->ble_security.auth_cmpl.success) {
-    this->record_error_("BLE pairing/authentication failed");
+    this->fail_setup_("BLE pairing/authentication failed");
     return;
   }
 
   this->authenticated_ = true;
   ESP_LOGI(TAG, "BLE pairing/authentication complete");
-  if (!this->notification_registered_)
-    this->register_for_notifications_();
+  if (!this->subscribed_)
+    this->publish_text_(PROTOCOL_STATUS, "Subscribing");
 }
 #endif
 
+void GrundfosLC231Component::ble_before_disabled_event_handler() {
+  // The stack can shut down without a GATT disconnect or close event.
+  this->ble_disabled_ = true;
+  this->reset_connection_state_();
+}
+
 void GrundfosLC231Component::reset_connection_state_() {
+  if (this->ready_) {
+    for (const auto &request : FAST_REQUESTS)
+      this->invalidate_readings_(request.id);
+    for (const auto &request : REGULAR_REQUESTS)
+      this->invalidate_readings_(request.id);
+  }
   this->characteristic_handle_ = 0;
-  this->notification_registered_ = false;
+  this->cccd_handle_ = 0;
+  this->setup_pending_ = false;
+  this->subscribed_ = false;
   this->notification_registration_pending_ = false;
   this->authenticated_ = false;
   this->ready_ = false;
@@ -256,98 +241,37 @@ void GrundfosLC231Component::reset_connection_state_() {
   this->have_dst_schedule_ = false;
   this->have_standard_utc_offset_ = false;
   this->warned_zero_utc_offset_ = false;
-  this->request_queue_.clear();
   this->frame_reader_.reset();
+  this->status_clear_warning();
   this->publish_binary_(CONNECTED, false);
-  this->publish_text_(PROTOCOL_STATUS, "Disconnected");
+  this->publish_text_(PROTOCOL_STATUS, this->ble_disabled_ ? "Disabled" : "Disconnected");
 }
 
-void GrundfosLC231Component::register_for_notifications_() {
-#ifdef USE_ESP32
-  if (this->characteristic_handle_ == 0 || this->notification_registered_ || this->notification_registration_pending_)
-    return;
-  this->notification_registration_pending_ = true;
-  const auto status = this->parent()->register_for_notify(this->characteristic_handle_);
-  if (status != ESP_OK) {
-    this->notification_registration_pending_ = false;
-    this->record_error_("Could not register vendor notifications");
-  }
-#endif
+void GrundfosLC231Component::fail_setup_(const char *message) {
+  this->setup_pending_ = false;
+  this->notification_registration_pending_ = false;
+  this->record_error_(message);
+  this->parent()->disconnect();
 }
 
 void GrundfosLC231Component::become_ready_() {
+  this->setup_pending_ = false;
   this->ready_ = true;
+  if (this->ever_ready_)
+    this->publish_sensor_(RECONNECTIONS, ++this->reconnections_);
+  this->ever_ready_ = true;
   this->status_clear_warning();
   this->publish_binary_(CONNECTED, true);
   this->publish_text_(PROTOCOL_STATUS, "Ready");
   const uint32_t now = millis();
-  this->next_fast_update_ = now;
-  this->next_regular_update_ = now;
-  this->next_slow_update_ = now;
+  this->polls_.start(now);
   this->next_request_at_ = now;
-  this->enqueue_identification_();
-  this->enqueue_session_snapshot_();
   ESP_LOGI(TAG, "Vendor notifications ready; starting read-only polling");
 }
 
-void GrundfosLC231Component::schedule_requests_(uint32_t now) {
-  if (this->due_(now, this->next_fast_update_)) {
-    this->enqueue_fast_();
-    this->next_fast_update_ = now + this->fast_update_interval_;
-  }
-  if (this->due_(now, this->next_regular_update_)) {
-    this->enqueue_regular_();
-    this->next_regular_update_ = now + this->regular_update_interval_;
-  }
-  if (this->due_(now, this->next_slow_update_)) {
-    this->enqueue_slow_();
-    this->next_slow_update_ = now + this->slow_update_interval_;
-  }
-}
-
-void GrundfosLC231Component::enqueue_identification_() {
-  for (const auto &request : IDENTIFICATION_REQUESTS)
-    this->request_queue_.push_back(request);
-}
-
-void GrundfosLC231Component::enqueue_session_snapshot_() {
-  for (const auto &request : SESSION_SNAPSHOT_REQUESTS)
-    this->request_queue_.push_back(request);
-}
-
-void GrundfosLC231Component::enqueue_fast_() {
-  for (const auto &request : FAST_REQUESTS)
-    this->request_queue_.push_back(request);
-}
-
-void GrundfosLC231Component::enqueue_regular_() {
-  for (const auto &request : REGULAR_REQUESTS)
-    this->request_queue_.push_back(request);
-}
-
-void GrundfosLC231Component::enqueue_slow_() {
-  for (const auto &request : SLOW_REQUESTS)
-    this->request_queue_.push_back(request);
-}
-
-void GrundfosLC231Component::enqueue_event_scan_() {
-  this->event_scan_failed_ = false;
-  this->have_scanned_latest_alarm_ = false;
-  this->have_scanned_latest_warning_ = false;
-  for (uint16_t sub_id = 0x27D8; sub_id <= 0x27FF; sub_id++)
-    this->request_queue_.push_back(
-        {RequestKind::OBJECT, static_cast<uint32_t>(0x580000 | sub_id), 0x0000, 0xF402, 13});
-  this->request_queue_.push_back({RequestKind::EVENT_SCAN_COMPLETE, 0, 0, 0, 0});
-}
-
-bool GrundfosLC231Component::send_next_request_() {
+void GrundfosLC231Component::send_request_(const RequestSpec &request_spec) {
 #ifdef USE_ESP32
-  if (this->request_queue_.empty() || this->characteristic_handle_ == 0)
-    return false;
-
-  this->pending_request_ = this->request_queue_.front();
-  this->request_queue_.pop_front();
-
+  this->pending_request_ = request_spec;
   if (this->pending_request_.kind == RequestKind::EVENT_SCAN_COMPLETE) {
     if (this->event_scan_failed_) {
       this->initial_event_scan_ = true;
@@ -356,7 +280,7 @@ bool GrundfosLC231Component::send_next_request_() {
       this->publish_latest_events_();
     }
     this->next_request_at_ = millis() + 50;
-    return true;
+    return;
   }
 
   this->frame_reader_.reset();
@@ -387,25 +311,29 @@ bool GrundfosLC231Component::send_next_request_() {
       this->parent()->get_gattc_if(), this->parent()->get_conn_id(), this->characteristic_handle_,
       request_size, request.data(), this->write_type_, ESP_GATT_AUTH_REQ_NONE);
   if (status != ESP_OK) {
-    if (this->is_event_scan_request_(this->pending_request_))
-      this->event_scan_failed_ = true;
-    this->record_error_("Write failed for " + this->format_request_id_(this->pending_request_));
+    this->fail_request_("Write failed for " + this->format_request_id_(this->pending_request_));
     this->next_request_at_ = millis() + 250;
-    return false;
+    return;
   }
 
   ESP_LOGV(TAG, "Request %s", this->format_request_id_(this->pending_request_).c_str());
   this->request_pending_ = true;
   this->request_deadline_ = millis() + 2000;
-  return true;
-#else
-  return false;
 #endif
 }
 
 void GrundfosLC231Component::finish_request_() {
   this->request_pending_ = false;
   this->next_request_at_ = millis() + 50;
+}
+
+void GrundfosLC231Component::fail_request_(const std::string &message) {
+  this->request_pending_ = false;
+  if (this->is_event_scan_request_(this->pending_request_))
+    this->event_scan_failed_ = true;
+  else if (this->pending_request_.kind == RequestKind::OBJECT)
+    this->invalidate_readings_(this->pending_request_.id);
+  this->record_error_(message);
 }
 
 void GrundfosLC231Component::record_error_(const std::string &message) {
@@ -497,6 +425,11 @@ void GrundfosLC231Component::decode_object_(uint32_t object_id, const uint8_t *d
       break;
     case 0x5A0003:
       if (length == 13) {
+        this->last_poll_at_ = millis_64();
+        if (auto *age = this->sensors_[LAST_POLL_AGE]; age != nullptr && (!age->has_state() || age->state >= 10)) {
+          age->publish_state(0);
+          this->next_age_update_ = millis() + 10000;
+        }
         this->publish_sensor_(WATER_LEVEL, this->read_f32_(&data[0]));
         if (data[10] <= 1)
           this->publish_binary_(ABOVE_STOP_LEVEL, data[10] == 1);
@@ -659,7 +592,10 @@ void GrundfosLC231Component::decode_object_(uint32_t object_id, const uint8_t *d
         if (this->initial_event_scan_ || latest != this->latest_event_id_) {
           this->latest_event_id_ = latest;
           this->initial_event_scan_ = false;
-          this->enqueue_event_scan_();
+          this->event_scan_failed_ = false;
+          this->have_scanned_latest_alarm_ = false;
+          this->have_scanned_latest_warning_ = false;
+          this->polls_.start_history();
         }
       }
       break;
@@ -819,6 +755,72 @@ void GrundfosLC231Component::publish_last_clock_synchronization_() {
                                                     this->standard_utc_offset_data_.data());
   if (!value.empty())
     this->publish_text_(LAST_CLOCK_SYNCHRONIZATION, value);
+}
+
+// Expire only readings from the failed exchange. Counters, settings and history remain useful offline.
+void GrundfosLC231Component::invalidate_readings_(uint32_t object_id) {
+  auto numeric = [](sensor::Sensor *entity) {
+    if (entity && entity->has_state() && !std::isnan(entity->state))
+      entity->publish_state(NAN);
+  };
+  auto binary = [this](BinarySensorIndex index) {
+    if (auto *entity = this->binary_sensors_[index])
+      entity->invalidate_state();
+  };
+  auto text = [this](TextSensorIndex index) {
+    auto *entity = this->text_sensors_[index];
+    if (!entity || !entity->has_state())
+      return;
+    // TextSensor has no invalidate_state(). Send missing_state, including for timestamp entities.
+    entity->state.clear();
+    entity->set_has_state(false);
+#if defined(USE_TEXT_SENSOR) && defined(USE_CONTROLLER_REGISTRY)
+    ControllerRegistry::notify_text_sensor_update(entity);
+#endif
+  };
+  switch (object_id) {
+    case 0x5A0003:
+      numeric(this->sensors_[WATER_LEVEL]);
+      binary(ABOVE_STOP_LEVEL);
+      binary(PUMP_1_RUNNING);
+      binary(PUMP_2_RUNNING);
+      break;
+    case 0x570045:
+    case 0x570085:
+      for (auto index : {LIVE_VOLTAGE, LIVE_CURRENT, LIVE_POWER})
+        numeric(this->pump_sensors_[object_id == 0x570045 ? 0 : 1][index]);
+      break;
+    case 0x570047:
+    case 0x570087:
+      numeric(this->pump_sensors_[object_id == 0x570047 ? 0 : 1][LIVE_POWER_FACTOR]);
+      break;
+    case 0x560000:
+      text(PUMP_1_CONTROL_SELECTION);
+      text(PUMP_2_CONTROL_SELECTION);
+      break;
+    case 0x520C00:
+      numeric(this->sensors_[CIO1_LEVEL]);
+      numeric(this->sensors_[CIO1_INPUT_CURRENT]);
+      break;
+    case 0x570001:
+      for (auto index : {UNIDENTIFIED_TEMPERATURE, PUMP_1_TEMPERATURE, PUMP_2_TEMPERATURE})
+        numeric(this->sensors_[index]);
+      break;
+    case 0x5D0093:
+      for (auto index : {MAINS_PHASE_TO_NEUTRAL_VOLTAGE, MAINS_PHASE_TO_PHASE_VOLTAGE, MAINS_UNIDENTIFIED_VOLTAGE})
+        numeric(this->sensors_[index]);
+      break;
+    case 0x5E0065:
+      this->have_controller_local_time_ = false;
+      text(CONTROLLER_LOCAL_TIME);
+      numeric(this->sensors_[RTC_UNIDENTIFIED_BYTE_10]);
+      break;
+    case 0x580000:
+    case 0x58000B:
+      binary(object_id == 0x580000 ? ACTIVE_ALARM : ACTIVE_WARNING);
+      text(object_id == 0x580000 ? ACTIVE_ALARMS_RAW : ACTIVE_WARNINGS_RAW);
+      break;
+  }
 }
 
 void GrundfosLC231Component::publish_sensor_(BaseSensor index, float value) {
@@ -1003,7 +1005,7 @@ bool GrundfosLC231Component::event_id_is_newer_(uint16_t candidate, uint16_t cur
 }
 
 bool GrundfosLC231Component::is_event_scan_request_(const RequestSpec &request) {
-  return request.kind == RequestKind::OBJECT && request.id >= 0x5827D8 && request.id <= 0x5827FF;
+  return request.kind == RequestKind::OBJECT && request.id >= HISTORY_FIRST && request.id <= HISTORY_LAST;
 }
 
 std::string GrundfosLC231Component::manual_start_return_mode_(uint8_t value) {

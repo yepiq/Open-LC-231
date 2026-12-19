@@ -1,5 +1,5 @@
 import esphome.codegen as cg
-from esphome.components import binary_sensor, ble_client, sensor, text_sensor
+from esphome.components import binary_sensor, ble_client, esp32_ble, sensor, text_sensor
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ID,
@@ -146,10 +146,19 @@ BASE_SENSORS = {
         UNIT_SECOND, 0, DEVICE_CLASS_DURATION
     ),
     "rtc_unidentified_byte_10": diagnostic_setting_schema(UNIT_EMPTY, 0),
-    "protocol_errors": sensor.sensor_schema(
-        unit_of_measurement=UNIT_EMPTY,
+    **{
+        key: sensor.sensor_schema(
+            unit_of_measurement=UNIT_EMPTY,
+            accuracy_decimals=0,
+            state_class=STATE_CLASS_TOTAL_INCREASING,
+            entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
+        )
+        for key in ("protocol_errors", "reconnections", "reply_timeouts")
+    },
+    "last_poll_age": sensor.sensor_schema(
+        unit_of_measurement=UNIT_SECOND,
+        device_class=DEVICE_CLASS_DURATION,
         accuracy_decimals=0,
-        state_class=STATE_CLASS_TOTAL_INCREASING,
         entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
     ),
 }
@@ -308,6 +317,7 @@ TEXT_SENSORS = {
 schema = cv.Schema(
     {
         cv.GenerateID(): cv.declare_id(GrundfosLC231Component),
+        cv.GenerateID(esp32_ble.CONF_BLE_ID): cv.use_id(esp32_ble.ESP32BLE),
         cv.Optional(CONF_FAST_UPDATE_INTERVAL, default="2s"):
             cv.positive_time_period_milliseconds,
         cv.Optional(CONF_REGULAR_UPDATE_INTERVAL, default="30s"):
@@ -332,6 +342,8 @@ CONFIG_SCHEMA = cv.All(cv.require_esphome_version(2026, 12, 0), schema)
 
 async def to_code(config):
     var = await ble_client.new_ble_node_component(config)
+    hub = await cg.get_variable(config[esp32_ble.CONF_BLE_ID])
+    esp32_ble.register_ble_status_event_handler(hub, var)
 
     cg.add(
         var.set_update_intervals(

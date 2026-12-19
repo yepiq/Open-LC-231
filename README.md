@@ -105,11 +105,33 @@ cp secrets.example.yaml secrets.yaml
 esphome config open-lc-231.yaml
 ```
 
-The receiver polls one request at a time. The fast, regular and slow intervals
-are substitutions at the top of the example. Identification, static settings
-and most clock records are read once per connection. The controller clock and
-temperatures are polled regularly. The receiver also exposes the standard BLE
-Device Information Service. Raw candidate entities retain their object IDs.
+### Devices and readings
+
+The receiver exposes two devices through one ESPHome integration.
+
+- **Open LC-231** contains the receiver's network, firmware, Bluetooth and
+  protocol diagnostics. Its optional diagnostic entities include BLE RSSI,
+  reconnections since boot, reply timeouts and the age of the last successful
+  water-level and pump-state poll. The receiver samples that age every 10 seconds.
+- **Grundfos LC-231** is the physical controller reached via the receiver.
+  It contains both pumps, water level, electrical measurements, alarms,
+  settings, event history and product information, including the standard BLE
+  Device Information Service.
+
+The receiver sends one request at a time. Adjust the polling intervals using
+the substitutions at the top of the example.
+
+| Default interval | Readings |
+| --- | --- |
+| 2 seconds | Water level, pump states and live electrical measurements |
+| 30 seconds | Active alarms and warnings, pump modes and counters, controller clock, temperatures and mains voltage |
+| 5 minutes | Latest event ID, with a 40-record history scan on first connection or when the ID changes |
+| Once per connection | Identification, static settings and most clock records |
+
+Live polling continues between history reads. A timed-out request clears
+the affected live readings. A disconnect clears all live readings, including
+operating modes, active alarm and warning codes and controller local time.
+Counters, settings and previously read event history remain available.
 
 ### Using Grundfos GO
 
@@ -118,8 +140,9 @@ off and wait for **LC-231 Connected** to turn off before opening Grundfos GO.
 Disconnect the app, then turn the switch on. The receiver reconnects when it
 sees the controller advertising. If needed, briefly press the controller's
 Bluetooth button. **LC-231 Protocol Status** shows `Ready` when polling resumes.
-The switch starts enabled after a receiver reboot and only controls this BLE
-client. It cannot change pump operation.
+The switch starts enabled after a receiver reboot. It controls the receiver's
+entire Bluetooth interface, including any other BLE clients added to the same
+configuration. Ethernet stays connected. The switch cannot change pump operation.
 
 ### Optional boot diagnostics
 
@@ -146,17 +169,21 @@ and press **Replay Boot Logs** to see saved warnings and errors. The first
 press stops capture. The saved messages remain available until reboot. Keep
 logs private because they can contain device identifiers.
 
-### Frame reader tests
+### Frame reader and polling tests
 
-The [host test](tests/geni_frame_test.cpp) uses synthetic packets and ESPHome's
-actual frame reader. Run it from the repository root with a C++20 compiler and
-ESPHome installed in the active Python environment.
+The [frame reader test](tests/geni_frame_test.cpp) uses synthetic packets and
+ESPHome's frame reader. The [polling test](tests/geni_poll_test.cpp) checks
+request ordering, interrupted history scans and timer wraparound. Run both from
+the repository root with a C++20 compiler and ESPHome installed in the active
+Python environment.
 
 ```sh
 esphome_include=$(python -c 'from pathlib import Path; import esphome; print(Path(esphome.__file__).resolve().parent.parent)')
 test_dir=$(mktemp -d)
-c++ -std=c++20 -I. -isystem "$esphome_include" tests/geni_frame_test.cpp -o "$test_dir/geni-test"
-"$test_dir/geni-test"
+for test in geni_frame geni_poll; do
+  c++ -std=c++20 -I. -isystem "$esphome_include" "tests/${test}_test.cpp" -o "$test_dir/$test" &&
+    "$test_dir/$test" || exit 1
+done
 ```
 
 ## Documentation

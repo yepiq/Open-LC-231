@@ -11,6 +11,10 @@ substitutions:
       version: 2026.12.0
 
 esphome:
+  devices:
+    - id: lc231_controller
+      name: Grundfos LC-231
+      relation: via
   project:
     name: yepiq.Open-LC-231
     version: 0.1.0
@@ -54,6 +58,14 @@ grundfos_lc231:
 
   connected:
     name: LC-231 Connected
+    on_press:
+      - component.update: lc231_rssi
+      - component.resume:
+          id: lc231_rssi
+          update_interval: 60s
+    on_release:
+      - component.suspend: lc231_rssi
+      - lambda: id(lc231_rssi).publish_state(NAN);
 
   protocol_status:
     name: LC-231 Protocol Status
@@ -61,291 +73,402 @@ grundfos_lc231:
   protocol_errors:
     name: LC-231 Protocol Errors
 
+  reconnections:
+    name: LC-231 Reconnections
+    disabled_by_default: true
+
+  reply_timeouts:
+    name: LC-231 Reply Timeouts
+    disabled_by_default: true
+
+  last_poll_age:
+    name: LC-231 Last Successful Poll Age
+    disabled_by_default: true
+
   water_level:
     name: Water Level
+    device_id: lc231_controller
 
   cio1_level:
     name: CIO1 Measured Level
+    device_id: lc231_controller
     disabled_by_default: true
 
   cio1_input_current:
     name: CIO1 Input Current
+    device_id: lc231_controller
     disabled_by_default: true
 
   above_stop_level:
     name: Water Above Stop Level
+    device_id: lc231_controller
 
   controller_total_on_time:
     name: Controller Total On Time
+    device_id: lc231_controller
 
   controller_active_pumping_time:
     name: Controller Active Pumping Time
+    device_id: lc231_controller
 
   mains_phase_to_neutral_voltage:
     name: Mains Phase-to-Neutral Voltage
+    device_id: lc231_controller
 
   mains_phase_to_phase_voltage:
     name: Mains Phase-to-Phase Voltage
+    device_id: lc231_controller
 
   mains_unidentified_voltage:
     name: Mains Unidentified Voltage
+    device_id: lc231_controller
 
   unidentified_temperature:
     name: Unidentified Temperature
+    device_id: lc231_controller
 
   pump_1_temperature:
     name: Pump 1 Temperature
+    device_id: lc231_controller
 
   pump_2_temperature:
     name: Pump 2 Temperature
+    device_id: lc231_controller
 
   high_level_after_run_time:
     name: High-Level After-Run Time
+    device_id: lc231_controller
 
   stop_delay_time:
     name: Stop Delay Time
+    device_id: lc231_controller
     disabled_by_default: true
 
   forced_start_time:
     name: Forced Start Time
+    device_id: lc231_controller
     disabled_by_default: true
 
   manual_start_return_mode:
     name: Manual Start Return Mode
+    device_id: lc231_controller
 
   inter_pump_delay:
     name: Inter-Pump Delay
+    device_id: lc231_controller
     disabled_by_default: true
 
   maximum_running_pumps:
     name: Maximum Running Pumps
+    device_id: lc231_controller
     disabled_by_default: true
 
   maximum_run_time:
     name: Maximum Run Time
+    device_id: lc231_controller
     disabled_by_default: true
 
   pump_pause_time:
     name: Pump Pause Time
+    device_id: lc231_controller
     disabled_by_default: true
 
   rtc_unidentified_byte_10:
     name: RTC Unidentified Byte 10
+    device_id: lc231_controller
 
   automatic_time_setting:
     name: Automatic Time Setting
+    device_id: lc231_controller
     disabled_by_default: true
 
   run_and_pause_enabled:
     name: Run and Pause Enabled
+    device_id: lc231_controller
     disabled_by_default: true
 
   pump_1_running:
     name: Pump 1 State
+    device_id: lc231_controller
 
   pump_1_control_selection:
     name: Pump 1 Operating Mode
+    device_id: lc231_controller
 
   pump_1_lifetime_runs:
     name: Pump 1 Lifetime Runs
+    device_id: lc231_controller
 
   pump_1_runs_last_hour:
     name: Pump 1 Runs Last Hour
+    device_id: lc231_controller
 
   pump_1_runs_last_24_hours:
     name: Pump 1 Runs Last 24 Hours
+    device_id: lc231_controller
 
   pump_1_lifetime_runtime:
     name: Pump 1 Lifetime Runtime
+    device_id: lc231_controller
 
   pump_1_runtime_last_24_hours:
     name: Pump 1 Runtime Last 24 Hours
+    device_id: lc231_controller
 
   pump_1_last_run_duration:
     name: Pump 1 Last Run Duration
+    device_id: lc231_controller
 
   pump_1_runs_today:
     name: Pump 1 Runs Today
+    device_id: lc231_controller
 
   pump_1_runs_yesterday:
     name: Pump 1 Runs Yesterday
+    device_id: lc231_controller
 
   pump_1_runtime_today:
     name: Pump 1 Runtime Today
+    device_id: lc231_controller
 
   pump_1_runtime_yesterday:
     name: Pump 1 Runtime Yesterday
+    device_id: lc231_controller
 
   pump_1_live_voltage:
     name: Pump 1 Live Voltage
+    device_id: lc231_controller
 
   pump_1_live_current:
     name: Pump 1 Live Current
+    device_id: lc231_controller
 
   pump_1_live_power:
     name: Pump 1 Live Power
+    device_id: lc231_controller
 
   pump_1_live_power_factor:
     name: Pump 1 Live Power Factor
+    device_id: lc231_controller
 
   pump_1_last_run_current:
     name: Pump 1 Last Run Current
+    device_id: lc231_controller
     disabled_by_default: true
 
   pump_1_last_run_power_factor:
     name: Pump 1 Last Run Power Factor
+    device_id: lc231_controller
     disabled_by_default: true
 
   pump_1_last_run_power:
     name: Pump 1 Last Run Power
+    device_id: lc231_controller
     disabled_by_default: true
 
   pump_2_running:
     name: Pump 2 State
+    device_id: lc231_controller
 
   pump_2_control_selection:
     name: Pump 2 Operating Mode
+    device_id: lc231_controller
 
   pump_2_lifetime_runs:
     name: Pump 2 Lifetime Runs
+    device_id: lc231_controller
 
   pump_2_runs_last_hour:
     name: Pump 2 Runs Last Hour
+    device_id: lc231_controller
 
   pump_2_runs_last_24_hours:
     name: Pump 2 Runs Last 24 Hours
+    device_id: lc231_controller
 
   pump_2_lifetime_runtime:
     name: Pump 2 Lifetime Runtime
+    device_id: lc231_controller
 
   pump_2_runtime_last_24_hours:
     name: Pump 2 Runtime Last 24 Hours
+    device_id: lc231_controller
 
   pump_2_last_run_duration:
     name: Pump 2 Last Run Duration
+    device_id: lc231_controller
 
   pump_2_runs_today:
     name: Pump 2 Runs Today
+    device_id: lc231_controller
 
   pump_2_runs_yesterday:
     name: Pump 2 Runs Yesterday
+    device_id: lc231_controller
 
   pump_2_runtime_today:
     name: Pump 2 Runtime Today
+    device_id: lc231_controller
 
   pump_2_runtime_yesterday:
     name: Pump 2 Runtime Yesterday
+    device_id: lc231_controller
 
   pump_2_live_voltage:
     name: Pump 2 Live Voltage
+    device_id: lc231_controller
 
   pump_2_live_current:
     name: Pump 2 Live Current
+    device_id: lc231_controller
 
   pump_2_live_power:
     name: Pump 2 Live Power
+    device_id: lc231_controller
 
   pump_2_live_power_factor:
     name: Pump 2 Live Power Factor
+    device_id: lc231_controller
 
   pump_2_last_run_current:
     name: Pump 2 Last Run Current
+    device_id: lc231_controller
     disabled_by_default: true
 
   pump_2_last_run_power_factor:
     name: Pump 2 Last Run Power Factor
+    device_id: lc231_controller
     disabled_by_default: true
 
   pump_2_last_run_power:
     name: Pump 2 Last Run Power
+    device_id: lc231_controller
     disabled_by_default: true
 
   active_alarm:
     name: Alarm
+    device_id: lc231_controller
 
   active_warning:
     name: Warning
+    device_id: lc231_controller
 
   active_alarms_raw:
     name: Active Alarm Codes
+    device_id: lc231_controller
     disabled_by_default: true
 
   active_warnings_raw:
     name: Active Warning Codes
+    device_id: lc231_controller
     disabled_by_default: true
 
   last_alarm:
     name: Last Alarm
+    device_id: lc231_controller
 
   last_warning:
     name: Last Warning
+    device_id: lc231_controller
 
   last_alarm_time:
     name: Last Alarm Time
+    device_id: lc231_controller
 
   last_warning_time:
     name: Last Warning Time
+    device_id: lc231_controller
 
   product_type:
     name: Product Type
+    device_id: lc231_controller
 
   product_number:
     name: Product Number
+    device_id: lc231_controller
 
   serial_number:
     name: Serial Number
+    device_id: lc231_controller
 
   production_code:
     name: Production Code
+    device_id: lc231_controller
 
   application_software:
     name: Application Software
+    device_id: lc231_controller
 
   motor_control_software:
     name: Motor Control Software
+    device_id: lc231_controller
 
   ble_software:
     name: BLE Software
+    device_id: lc231_controller
 
   system_name:
     name: System Name
+    device_id: lc231_controller
 
   gsc_version:
     name: GSC Version
+    device_id: lc231_controller
 
   controller_local_time:
     name: Controller Local Time
+    device_id: lc231_controller
 
   last_clock_synchronization:
     name: Last Clock Synchronization
+    device_id: lc231_controller
 
   dst_schedule:
     name: DST Schedule
+    device_id: lc231_controller
 
   standard_utc_offset:
     name: Standard UTC Offset
+    device_id: lc231_controller
 
   level_control_prefix_raw:
     name: Level Control Prefix Raw
+    device_id: lc231_controller
 
   clock_record_5e0000_raw:
     name: Clock Record 5E0000 Raw
+    device_id: lc231_controller
 
   clock_record_5e0001_raw:
     name: Clock Record 5E0001 Raw
+    device_id: lc231_controller
 
   clock_record_5e0002_raw:
     name: Clock Record 5E0002 Raw
+    device_id: lc231_controller
 
   clock_record_5e0003_raw:
     name: Clock Record 5E0003 Raw
+    device_id: lc231_controller
 
   clock_record_5e0004_raw:
     name: Clock Record 5E0004 Raw
+    device_id: lc231_controller
+
+sensor:
+  - platform: ble_client
+    type: rssi
+    id: lc231_rssi
+    name: LC-231 BLE RSSI
+    ble_client_id: ble_client_id
+    update_interval: never
+    entity_category: diagnostic
+    disabled_by_default: true
 
 text_sensor:
   - platform: ble_client
     name: Manufacturer
+    device_id: lc231_controller
     ble_client_id: ble_client_id
     service_uuid: 180A
     characteristic_uuid: 2A29
@@ -354,6 +477,7 @@ text_sensor:
 
   - platform: ble_client
     name: Model Number
+    device_id: lc231_controller
     ble_client_id: ble_client_id
     service_uuid: 180A
     characteristic_uuid: 2A24
@@ -362,6 +486,7 @@ text_sensor:
 
   - platform: ble_client
     name: Hardware Revision
+    device_id: lc231_controller
     ble_client_id: ble_client_id
     service_uuid: 180A
     characteristic_uuid: 2A27
@@ -370,6 +495,7 @@ text_sensor:
 
   - platform: ble_client
     name: Firmware Revision
+    device_id: lc231_controller
     ble_client_id: ble_client_id
     service_uuid: 180A
     characteristic_uuid: 2A26
@@ -378,6 +504,7 @@ text_sensor:
 
   - platform: ble_client
     name: Software Revision
+    device_id: lc231_controller
     ble_client_id: ble_client_id
     service_uuid: 180A
     characteristic_uuid: 2A28
@@ -385,15 +512,13 @@ text_sensor:
     entity_category: diagnostic
 
 switch:
-  # Publish the enabled state even before first discovery. The tracker handles reconnection.
-  - platform: template
+  # Keep the existing entity name for automations. This controls the receiver's BLE radio.
+  - platform: ble
+    type: enabled
     name: LC-231 BLE Client
-    entity_category: config
-    optimistic: true
     restore_mode: ALWAYS_ON
-    turn_on_action:
+    on_turn_off:
+      # Start closing the active link before Bluedroid waits for it during shutdown.
       - lambda: |-
-          id(ble_client_id).set_enabled(true);
-    turn_off_action:
-      - lambda: |-
-          id(ble_client_id).set_enabled(false);
+          if (id(ble_client_id).connected())
+            id(ble_client_id).disconnect();
