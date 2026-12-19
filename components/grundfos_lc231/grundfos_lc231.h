@@ -3,8 +3,10 @@
 #include <array>
 #include <cstdint>
 #include <deque>
+#include <span>
 #include <string>
-#include <vector>
+
+#include "geni_frame.h"
 
 #include "esphome/components/binary_sensor/binary_sensor.h"
 #include "esphome/components/ble_client/ble_client.h"
@@ -109,20 +111,6 @@ enum TextSensorIndex : uint8_t {
   TEXT_SENSOR_COUNT,
 };
 
-enum class RequestKind : uint8_t {
-  OBJECT = 0,
-  STRING,
-  EVENT_SCAN_COMPLETE,
-};
-
-struct RequestSpec {
-  RequestKind kind;
-  uint32_t id;
-  int32_t expected_meta;
-  uint16_t expected_type_version;
-  int16_t expected_data_length;
-};
-
 struct EventRecord {
   uint16_t event_id;
   uint16_t code;
@@ -184,9 +172,7 @@ class GrundfosLC231Component : public Component, public ble_client::BLEClientNod
   void record_error_(const std::string &message);
 
   void feed_notification_(const uint8_t *data, size_t length);
-  void handle_frame_(const std::vector<uint8_t> &frame);
-  bool validate_reply_(const std::vector<uint8_t> &frame, const RequestSpec &request,
-                       const uint8_t **data, size_t *data_length);
+  bool handle_frame_(std::span<const uint8_t> frame);
   void decode_string_(uint8_t string_id, const uint8_t *data, size_t length);
   void decode_object_(uint32_t object_id, const uint8_t *data, size_t length);
   void decode_active_conditions_(bool alarm, const uint8_t *data, size_t length);
@@ -205,8 +191,6 @@ class GrundfosLC231Component : public Component, public ble_client::BLEClientNod
   void publish_binary_(BinarySensorIndex index, bool value);
   void publish_text_(TextSensorIndex index, const std::string &value);
 
-  static uint16_t crc16_ccitt_(const uint8_t *data, size_t length);
-  static uint16_t read_u16_(const uint8_t *data);
   static uint32_t read_u32_(const uint8_t *data);
   static float read_f32_(const uint8_t *data);
   static std::string format_hex_(const uint8_t *data, size_t length);
@@ -275,7 +259,7 @@ class GrundfosLC231Component : public Component, public ble_client::BLEClientNod
   std::array<uint8_t, 10> dst_schedule_data_{};
   std::array<uint8_t, 2> standard_utc_offset_data_{};
   std::deque<RequestSpec> request_queue_;
-  std::vector<uint8_t> receive_buffer_;
+  GeniFrameReader frame_reader_;
 };
 
 }  // namespace esphome::grundfos_lc231

@@ -12,7 +12,7 @@
 
 namespace esphome::grundfos_lc231 {
 
-static const char *const TAG = "grundfos_lc231";
+ESPHOME_LOG_TAG(TAG, "grundfos_lc231");
 namespace espbt = esphome::esp32_ble_tracker;
 
 static bool is_leap_year(uint16_t year) {
@@ -134,6 +134,11 @@ void GrundfosLC231Component::loop() {
   }
 
   if (this->request_pending_ && this->due_(now, this->request_deadline_)) {
+    // A corrupt LEN may be hiding a complete reply inside a partial frame.
+    this->frame_reader_.flush([this](const uint8_t *frame, size_t len) { return this->handle_frame_({frame, len}); });
+    this->frame_reader_.reset();
+    if (!this->request_pending_)
+      return;
     if (this->is_event_scan_request_(this->pending_request_))
       this->event_scan_failed_ = true;
     this->record_error_("Reply timeout for " + this->format_request_id_(this->pending_request_));
@@ -252,7 +257,7 @@ void GrundfosLC231Component::reset_connection_state_() {
   this->have_standard_utc_offset_ = false;
   this->warned_zero_utc_offset_ = false;
   this->request_queue_.clear();
-  this->receive_buffer_.clear();
+  this->frame_reader_.reset();
   this->publish_binary_(CONNECTED, false);
   this->publish_text_(PROTOCOL_STATUS, "Disconnected");
 }
@@ -354,7 +359,9 @@ bool GrundfosLC231Component::send_next_request_() {
     return true;
   }
 
-  std::vector<uint8_t> request;
+  this->frame_reader_.reset();
+  std::array<uint8_t, 11> request{};
+  const uint16_t request_size = this->pending_request_.kind == RequestKind::STRING ? 9 : 11;
   if (this->pending_request_.kind == RequestKind::STRING) {
     request = {0x27, 0x05, 0xFF, 0xF8, 0x07, 0x01, static_cast<uint8_t>(this->pending_request_.id), 0, 0};
   } else {
@@ -372,13 +379,13 @@ bool GrundfosLC231Component::send_next_request_() {
         0,
     };
   }
-  const uint16_t crc = this->crc16_ccitt_(&request[1], request.size() - 3);
-  request[request.size() - 2] = static_cast<uint8_t>(crc >> 8);
-  request[request.size() - 1] = static_cast<uint8_t>(crc & 0xFF);
+  const uint16_t crc = geni_crc16(&request[1], request_size - 3);
+  request[request_size - 2] = static_cast<uint8_t>(crc >> 8);
+  request[request_size - 1] = static_cast<uint8_t>(crc & 0xFF);
 
   const auto status = esp_ble_gattc_write_char(
       this->parent()->get_gattc_if(), this->parent()->get_conn_id(), this->characteristic_handle_,
-      static_cast<uint16_t>(request.size()), request.data(), this->write_type_, ESP_GATT_AUTH_REQ_NONE);
+      request_size, request.data(), this->write_type_, ESP_GATT_AUTH_REQ_NONE);
   if (status != ESP_OK) {
     if (this->is_event_scan_request_(this->pending_request_))
       this->event_scan_failed_ = true;
@@ -410,95 +417,33 @@ void GrundfosLC231Component::record_error_(const std::string &message) {
 }
 
 void GrundfosLC231Component::feed_notification_(const uint8_t *data, size_t length) {
-  this->receive_buffer_.insert(this->receive_buffer_.end(), data, data + length);
-  while (!this->receive_buffer_.empty()) {
-    auto first = this->receive_buffer_.begin();
-    while (first != this->receive_buffer_.end() && *first != 0x24 && *first != 0x26 && *first != 0x27)
-      first++;
-    if (first != this->receive_buffer_.begin())
-      this->receive_buffer_.erase(this->receive_buffer_.begin(), first);
-    if (this->receive_buffer_.size() < 2)
-      return;
-
-    const size_t frame_length = static_cast<size_t>(this->receive_buffer_[1]) + 4;
-    if (frame_length > 260) {
-      this->receive_buffer_.erase(this->receive_buffer_.begin());
-      continue;
-    }
-    if (this->receive_buffer_.size() < frame_length)
-      return;
-
-    std::vector<uint8_t> frame(this->receive_buffer_.begin(), this->receive_buffer_.begin() + frame_length);
-    this->receive_buffer_.erase(this->receive_buffer_.begin(), this->receive_buffer_.begin() + frame_length);
-    this->handle_frame_(frame);
+  for (size_t i = 0; i < length; ++i) {
+    this->frame_reader_.feed(data[i], [this](const uint8_t *frame, size_t len) {
+      return this->handle_frame_({frame, len});
+    });
   }
 }
 
-void GrundfosLC231Component::handle_frame_(const std::vector<uint8_t> &frame) {
-  if (!this->request_pending_) {
-    ESP_LOGD(TAG, "Unassociated notification: %s", this->format_hex_(frame.data(), frame.size()).c_str());
-    return;
-  }
+bool GrundfosLC231Component::handle_frame_(std::span<const uint8_t> frame) {
+  if (!valid_geni_frame(frame))
+    return false;  // Let the reader resynchronize within the rejected bytes.
 
-  const uint8_t *data = nullptr;
-  size_t data_length = 0;
-  if (!this->validate_reply_(frame, this->pending_request_, &data, &data_length)) {
-    if (this->is_event_scan_request_(this->pending_request_))
-      this->event_scan_failed_ = true;
-    this->record_error_("Invalid reply for " + this->format_request_id_(this->pending_request_));
-    this->finish_request_();
-    return;
+  if (!this->request_pending_)
+    return true;
+  const auto data = match_reply(frame, this->pending_request_);
+  if (!data) {
+    ESP_LOGD(TAG, "Ignoring unrelated frame while waiting for %s",
+             this->format_request_id_(this->pending_request_).c_str());
+    return true;  // Consume the whole frame without ending the pending request.
   }
 
   if (this->pending_request_.kind == RequestKind::STRING)
-    this->decode_string_(static_cast<uint8_t>(this->pending_request_.id), data, data_length);
+    this->decode_string_(static_cast<uint8_t>(this->pending_request_.id), data->data(), data->size());
   else
-    this->decode_object_(this->pending_request_.id, data, data_length);
+    this->decode_object_(this->pending_request_.id, data->data(), data->size());
   this->status_clear_warning();
   this->publish_text_(PROTOCOL_STATUS, "Ready");
   this->finish_request_();
-}
-
-bool GrundfosLC231Component::validate_reply_(const std::vector<uint8_t> &frame, const RequestSpec &request,
-                                             const uint8_t **data, size_t *data_length) {
-  if (frame.size() < 8 || frame[0] != 0x24 || frame[1] + 4 != frame.size() || frame[2] != 0xF8 ||
-      frame[3] != 0xE7)
-    return false;
-
-  const uint16_t seen_crc = this->read_u16_(&frame[frame.size() - 2]);
-  if (seen_crc != this->crc16_ccitt_(&frame[1], frame.size() - 3))
-    return false;
-
-  if (request.kind == RequestKind::STRING) {
-    if (frame.size() < 9 || frame[4] != 0x07)
-      return false;
-    const size_t encoded_length = frame[5];
-    if (encoded_length < 1 || frame.size() != encoded_length + 8 || frame[5 + encoded_length] != 0)
-      return false;
-    *data = &frame[6];
-    *data_length = encoded_length - 1;
-    return true;
-  }
-
-  if (frame.size() < 15)
-    return false;
-  if (frame[4] != 0x0A || frame[5] != frame.size() - 8)
-    return false;
-  if (frame[10] != 0 || frame[11] != 0)
-    return false;
-
-  const size_t length = frame[12];
-  if (frame.size() != length + 15)
-    return false;
-  if (request.expected_meta >= 0 && this->read_u16_(&frame[6]) != request.expected_meta)
-    return false;
-  if (this->read_u16_(&frame[8]) != request.expected_type_version)
-    return false;
-  if (request.expected_data_length >= 0 && length != request.expected_data_length)
-    return false;
-
-  *data = &frame[13];
-  *data_length = length;
   return true;
 }
 
@@ -517,8 +462,7 @@ void GrundfosLC231Component::decode_string_(uint8_t string_id, const uint8_t *da
     case 0x0A:
       if (length == 4 && data[0] >= '0' && data[0] <= '9' && data[1] >= '0' && data[1] <= '9' &&
           data[2] >= '0' && data[2] <= '9' && data[3] >= '0' && data[3] <= '9') {
-        this->publish_text_(PRODUCTION_CODE,
-                            str_sprintf("Y%c%c W%c%c", data[0], data[1], data[2], data[3]));
+        this->publish_text_(PRODUCTION_CODE, {'Y', value[0], value[1], ' ', 'W', value[2], value[3]});
       } else {
         this->publish_text_(PRODUCTION_CODE, value);
       }
@@ -547,8 +491,8 @@ void GrundfosLC231Component::decode_object_(uint32_t object_id, const uint8_t *d
   switch (object_id) {
     case 0x560000:
       if (length == 6) {
-        this->publish_text_(PUMP_1_CONTROL_SELECTION, this->control_selection_(this->read_u16_(&data[2])));
-        this->publish_text_(PUMP_2_CONTROL_SELECTION, this->control_selection_(this->read_u16_(&data[4])));
+        this->publish_text_(PUMP_1_CONTROL_SELECTION, this->control_selection_(read_be16(&data[2])));
+        this->publish_text_(PUMP_2_CONTROL_SELECTION, this->control_selection_(read_be16(&data[4])));
       }
       break;
     case 0x5A0003:
@@ -601,13 +545,13 @@ void GrundfosLC231Component::decode_object_(uint32_t object_id, const uint8_t *d
     case 0x5A0000:
       if (length == 37) {
         this->publish_text_(LEVEL_CONTROL_PREFIX_RAW, this->format_hex_(data, 9));
-        this->publish_sensor_(HIGH_LEVEL_AFTER_RUN_TIME, this->read_u16_(&data[29]));
-        this->publish_sensor_(STOP_DELAY_TIME, this->read_u16_(&data[31]));
+        this->publish_sensor_(HIGH_LEVEL_AFTER_RUN_TIME, read_be16(&data[29]));
+        this->publish_sensor_(STOP_DELAY_TIME, read_be16(&data[31]));
       }
       break;
     case 0x560001:
       if (length == 4) {
-        this->publish_sensor_(FORCED_START_TIME, this->read_u16_(&data[1]));
+        this->publish_sensor_(FORCED_START_TIME, read_be16(&data[1]));
         this->publish_text_(MANUAL_START_RETURN_MODE, this->manual_start_return_mode_(data[3]));
       }
       break;
@@ -621,7 +565,7 @@ void GrundfosLC231Component::decode_object_(uint32_t object_id, const uint8_t *d
       if (length == 9) {
         this->publish_binary_(RUN_AND_PAUSE_ENABLED, data[0] != 0);
         this->publish_sensor_(MAXIMUM_RUN_TIME, this->read_u32_(&data[1]));
-        this->publish_sensor_(PUMP_PAUSE_TIME, this->read_u16_(&data[7]));
+        this->publish_sensor_(PUMP_PAUSE_TIME, read_be16(&data[7]));
       }
       break;
     case 0x5E0000:
@@ -711,7 +655,7 @@ void GrundfosLC231Component::decode_object_(uint32_t object_id, const uint8_t *d
       break;
     case 0x5827D7:
       if (length == 7) {
-        const uint16_t latest = this->read_u16_(&data[0]);
+        const uint16_t latest = read_be16(&data[0]);
         if (this->initial_event_scan_ || latest != this->latest_event_id_) {
           this->latest_event_id_ = latest;
           this->initial_event_scan_ = false;
@@ -739,8 +683,8 @@ void GrundfosLC231Component::decode_pump_counters_(uint8_t pump, const uint8_t *
   if (length != 28)
     return;
   this->publish_pump_sensor_(pump, LIFETIME_RUNS, this->read_u32_(&data[0]));
-  this->publish_pump_sensor_(pump, RUNS_LAST_HOUR, this->read_u16_(&data[4]));
-  this->publish_pump_sensor_(pump, RUNS_LAST_24_HOURS, this->read_u16_(&data[6]));
+  this->publish_pump_sensor_(pump, RUNS_LAST_HOUR, read_be16(&data[4]));
+  this->publish_pump_sensor_(pump, RUNS_LAST_24_HOURS, read_be16(&data[6]));
   this->publish_pump_sensor_(pump, LIFETIME_RUNTIME, this->read_u32_(&data[8]) / 3600.0f);
   this->publish_pump_sensor_(pump, RUNTIME_LAST_24_HOURS, this->read_u32_(&data[12]) / 60.0f);
   this->publish_pump_sensor_(pump, LAST_RUN_DURATION, this->read_u32_(&data[16]) / 60.0f);
@@ -749,8 +693,8 @@ void GrundfosLC231Component::decode_pump_counters_(uint8_t pump, const uint8_t *
 void GrundfosLC231Component::decode_pump_daily_(uint8_t pump, const uint8_t *data, size_t length) {
   if (length != 12)
     return;
-  this->publish_pump_sensor_(pump, RUNS_TODAY, this->read_u16_(&data[0]));
-  this->publish_pump_sensor_(pump, RUNS_YESTERDAY, this->read_u16_(&data[2]));
+  this->publish_pump_sensor_(pump, RUNS_TODAY, read_be16(&data[0]));
+  this->publish_pump_sensor_(pump, RUNS_YESTERDAY, read_be16(&data[2]));
   this->publish_pump_sensor_(pump, RUNTIME_TODAY, this->read_u32_(&data[4]) / 60.0f);
   this->publish_pump_sensor_(pump, RUNTIME_YESTERDAY, this->read_u32_(&data[8]) / 60.0f);
 }
@@ -775,8 +719,8 @@ void GrundfosLC231Component::decode_event_(const uint8_t *data, size_t length) {
   if (length != 13)
     return;
 
-  const EventRecord event{this->read_u16_(&data[0]), this->read_u16_(&data[2]), data[4], data[5], data[6],
-                          this->read_u32_(&data[7]), this->read_u16_(&data[11])};
+  const EventRecord event{read_be16(&data[0]), read_be16(&data[2]), data[4], data[5], data[6],
+                          this->read_u32_(&data[7]), read_be16(&data[11])};
 
   const bool alarm = event.condition == 1 || event.condition == 2;
   const bool warning = event.condition == 3 || event.condition == 4;
@@ -860,7 +804,7 @@ void GrundfosLC231Component::publish_controller_local_time_() {
     return;
 
   const auto *clock = this->controller_local_time_data_.data();
-  const auto value = this->format_local_timestamp_(this->read_u16_(clock), clock[2], clock[3], clock[4], clock[5],
+  const auto value = this->format_local_timestamp_(read_be16(clock), clock[2], clock[3], clock[4], clock[5],
                                                     clock[6], this->dst_schedule_data_.data(),
                                                     this->standard_utc_offset_data_.data());
   if (!value.empty())
@@ -896,20 +840,6 @@ void GrundfosLC231Component::publish_text_(TextSensorIndex index, const std::str
   auto *entity = this->text_sensors_[index];
   if (entity != nullptr && (!entity->has_state() || entity->state != value))
     entity->publish_state(value);
-}
-
-uint16_t GrundfosLC231Component::crc16_ccitt_(const uint8_t *data, size_t length) {
-  uint16_t value = 0xFFFF;
-  for (size_t index = 0; index < length; index++) {
-    value ^= static_cast<uint16_t>(data[index]) << 8;
-    for (uint8_t bit = 0; bit < 8; bit++)
-      value = (value & 0x8000) ? static_cast<uint16_t>((value << 1) ^ 0x1021) : static_cast<uint16_t>(value << 1);
-  }
-  return value ^ 0xFFFF;
-}
-
-uint16_t GrundfosLC231Component::read_u16_(const uint8_t *data) {
-  return (static_cast<uint16_t>(data[0]) << 8) | data[1];
 }
 
 uint32_t GrundfosLC231Component::read_u32_(const uint8_t *data) {
@@ -996,7 +926,7 @@ std::string GrundfosLC231Component::format_local_timestamp_(uint16_t year, uint8
 
 std::string GrundfosLC231Component::format_clock_timestamp_(const uint8_t *clock, const uint8_t *dst,
                                                             const uint8_t *utc_offset) {
-  return format_local_timestamp_(read_u16_(&clock[1]), clock[3], clock[4], clock[5], clock[6], clock[7], dst,
+  return format_local_timestamp_(read_be16(&clock[1]), clock[3], clock[4], clock[5], clock[6], clock[7], dst,
                                  utc_offset);
 }
 

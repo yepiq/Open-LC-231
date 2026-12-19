@@ -1,0 +1,105 @@
+// Host test. Use ESPHome's headers and synthetic packets only.
+#include "components/grundfos_lc231/geni_frame.h"
+
+#include <cassert>
+#include <vector>
+
+using namespace esphome::grundfos_lc231;
+using Bytes = std::vector<uint8_t>;
+
+static Bytes packet(Bytes bytes) {
+  bytes[1] = static_cast<uint8_t>(bytes.size() - 2);
+  const auto crc = geni_crc16(bytes.data() + 1, bytes.size() - 1);
+  bytes.push_back(crc >> 8);
+  bytes.push_back(crc & 0xFF);
+  return bytes;
+}
+
+int main() {
+  // Independent CRC vectors from docs/protocol.md.
+  assert(valid_geni_frame(Bytes{0x27, 5, 0xFF, 0xF8, 7, 1, 1, 0x54, 0x4F}));
+  assert(valid_geni_frame(Bytes{0x27, 7, 0xE7, 0xF8, 10, 3, 0x5D, 0, 1, 0x45, 0x4C}));
+  const RequestSpec string_request{RequestKind::STRING, 1, -1, 0, -1};
+  const RequestSpec object_request{RequestKind::OBJECT, 0x5E0000, 1, 0x0801, 2};
+  const auto reply = packet({0x24, 0, 0xF8, 0xE7, 7, 3, 'O', 'K', 0});
+  const auto object = packet({0x24, 0, 0xF8, 0xE7, 10, 9, 0, 1, 8, 1, 0, 0, 2, 0x24, 0x27});
+  assert(!valid_geni_frame(Bytes{0x24, 0, 0, 0}));
+  assert(!valid_geni_frame(std::span(reply).first(reply.size() - 1)));
+  assert(!match_reply(packet({0x26, 0, 0xF8, 0xE7, 7, 1, 0}), string_request));
+  const auto payload = match_reply(object, object_request);
+  assert(payload && payload->size() == 2 && (*payload)[0] == 0x24 && (*payload)[1] == 0x27);
+  assert(!match_reply(object, string_request));
+  assert(!match_reply(reply, object_request));
+  for (size_t i : {2, 3, 4, 5, 7, 8, 9, 10, 11, 12}) {
+    Bytes wrong(object.begin(), object.end() - 2);
+    wrong[i] ^= 1;
+    assert(!match_reply(packet(wrong), object_request));
+  }
+  assert(!match_reply(packet({0x24, 0, 0xF8, 0xE7, 7, 1, 'X'}), string_request));
+  const auto empty = packet({0x24, 0, 0xF8, 0xE7, 7, 1, 0});
+  assert(match_reply(empty, string_request).value().empty());
+
+  GeniFrameReader reader;
+  std::vector<Bytes> results;
+  auto handle = [&](const uint8_t *data, size_t length) {
+    const std::span<const uint8_t> frame(data, length);
+    if (!valid_geni_frame(frame))
+      return false;
+    if (auto value = match_reply(frame, string_request))
+      results.emplace_back(value->begin(), value->end());
+    return true;
+  };
+  auto feed = [&](std::span<const uint8_t> chunk) {
+    for (auto byte : chunk)
+      reader.feed(byte, handle);
+  };
+  const Bytes ok{'O', 'K'};
+  for (size_t split = 1; split < reply.size(); ++split) {
+    feed(std::span(reply).first(split));
+    assert(results.empty());
+    feed(std::span(reply).subspan(split));
+    assert(results.size() == 1 && results.back() == ok);
+    results.clear();
+  }
+
+  // Noise, corrupt CRC, a valid unrelated object, then two replies in one notification.
+  Bytes stream{0, 0x11};
+  stream.insert(stream.end(), reply.begin(), reply.end());
+  stream.back() ^= 1;
+  for (const auto *frame : {&object, &reply, &empty})
+    stream.insert(stream.end(), frame->begin(), frame->end());
+  feed(stream);
+  assert(results.size() == 2 && results[0] == ok && results[1].empty());
+  results.clear();
+
+  // A CRC-valid unrelated frame must consume its payload, even when it contains a reply.
+  Bytes nested{0x26, 0, 0xF8, 0xE7};
+  nested.insert(nested.end(), reply.begin(), reply.end());
+  nested = packet(nested);
+  feed(nested);
+  assert(results.empty());
+  // Rejecting the outer CRC lets the reader resynchronize on the embedded reply.
+  nested.back() ^= 1;
+  feed(nested);
+  assert(results.size() == 1 && results.back() == ok);
+  results.clear();
+
+  // A corrupt length hides a valid reply until the request deadline.
+  feed(Bytes{0x24, 0xFF, 0xF8, 0xE7});
+  feed(reply);
+  assert(results.empty());
+  reader.flush(handle);
+  assert(results.size() == 1 && results.back() == ok);
+  results.clear();
+
+  // Resetting between exchanges drops an incomplete notification.
+  feed(std::span(reply).first(4));
+  reader.reset();
+  feed(std::span(reply).subspan(4));
+  assert(results.empty());
+  Bytes large{0x24, 0, 0xF8, 0xE7, 7, 251};
+  large.resize(256, 'x');
+  large.push_back(0);
+  feed(packet(large));
+  assert(results.size() == 1 && results.back() == Bytes(250, 'x'));
+}

@@ -5,6 +5,10 @@ substitutions:
   lc231_fast_update_interval: 2s
   lc231_regular_update_interval: 30s
   lc231_slow_update_interval: 5min
+  lc231_boot_log_replay: false
+  esphome_requirements:
+    - source: grundfos_lc231.LengthFrameReader
+      version: 2026.12.0
 
 esphome:
   project:
@@ -12,7 +16,7 @@ esphome:
     version: 0.1.0
 
 packages:
-  - url: https://github.com/yepiq/esphome-lib
+  - url: https://github.com/yepiq/esphome-lib.git
     ref: main
     refresh: 0s
     files:
@@ -20,6 +24,7 @@ packages:
         vars:
           esp32_advanced:
             sram1_as_iram: true
+  - ${ 'github://yepiq/esphome-lib/packages/modules/boot-log-replay.yaml@main' if lc231_boot_log_replay else {} }
 
 external_components:
   - source:
@@ -34,6 +39,7 @@ esp32_ble_tracker:
 ble_client:
   - mac_address: ${grundfos_mac_address}
     id: ble_client_id
+    auto_connect: true
     on_connect:
       then:
         - lambda: |-
@@ -379,6 +385,7 @@ text_sensor:
     entity_category: diagnostic
 
 switch:
+  # Publish the enabled state even before first discovery. The tracker handles reconnection.
   - platform: template
     name: LC-231 BLE Client
     entity_category: config
@@ -387,8 +394,6 @@ switch:
     turn_on_action:
       - lambda: |-
           id(ble_client_id).set_enabled(true);
-      - ble_client.connect:
-          id: ble_client_id
     turn_off_action:
       - lambda: |-
           id(ble_client_id).set_enabled(false);

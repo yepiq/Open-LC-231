@@ -91,10 +91,11 @@ reviewed before sharing.
 
 ## ESPHome
 
-[`open-lc-231.yaml`](open-lc-231.yaml) is a complete example for an ESP32-based
-BLE receiver. It uses the local `grundfos_lc231` external component and keeps the
-existing Device Information Service entities alongside the decoded protocol
-entities.
+[`open-lc-231.yaml`](open-lc-231.yaml) is a complete example for the M5Stack
+PoESP32. It requires ESPHome 2026.12.0 or newer for the variable-length GENI
+frame reader. If you use Home Assistant,
+[upgrade to 2026.9.0 or newer](https://esphome.io/blog/2026/12/16/esphome-2026-12/)
+before updating the receiver to preserve entity associations.
 
 Copy the placeholder secrets file, replace the MAC address, and validate the
 configuration from the repository root:
@@ -104,15 +105,59 @@ cp secrets.example.yaml secrets.yaml
 esphome config open-lc-231.yaml
 ```
 
-The receiver remains connected and polls one request at a time. Fast, regular,
-and slow poll intervals are substitutions at the top of the example. The
-component also reads identification, static timing/configuration, most
-clock-family records once per BLE session. The advancing controller-local clock
-and temperature measurements are part of the regular poll group. Raw candidate
-entities retain their object IDs so they can be compared without assigning
-unsupported meanings. The `LC-231 BLE Client` switch manually disconnects the
-receiver so Grundfos GO can connect; turning it on resumes the BLE client. This
-switch does not control the controller or either pump.
+The receiver polls one request at a time. The fast, regular and slow intervals
+are substitutions at the top of the example. Identification, static settings
+and most clock records are read once per connection. The controller clock and
+temperatures are polled regularly. The receiver also exposes the standard BLE
+Device Information Service. Raw candidate entities retain their object IDs.
+
+### Using Grundfos GO
+
+The controller accepts one BLE connection at a time. Turn **LC-231 BLE Client**
+off and wait for **LC-231 Connected** to turn off before opening Grundfos GO.
+Disconnect the app, then turn the switch on. The receiver reconnects when it
+sees the controller advertising. If needed, briefly press the controller's
+Bluetooth button. **LC-231 Protocol Status** shows `Ready` when polling resumes.
+The switch starts enabled after a receiver reboot and only controls this BLE
+client. It cannot change pump operation.
+
+### Optional boot diagnostics
+
+Boot log replay is off by default. To enable it in the standalone example,
+set `lc231_boot_log_replay: true` under `substitutions`. For a remote package,
+place `secrets.yaml` beside your local YAML and use this configuration.
+
+```yaml
+substitutions:
+  name: open-lc-231
+  friendly_name: Open LC-231
+  lc231_boot_log_replay: true
+
+packages:
+  - url: https://github.com/yepiq/Open-LC-231
+    ref: main
+    refresh: 0d
+    files:
+      - open-lc-231.yaml
+```
+
+The `esphome-lib` boot log module reserves 2 KiB of RAM. Open the network logs
+and press **Replay Boot Logs** to see saved warnings and errors. The first
+press stops capture. The saved messages remain available until reboot. Keep
+logs private because they can contain device identifiers.
+
+### Frame reader tests
+
+The [host test](tests/geni_frame_test.cpp) uses synthetic packets and ESPHome's
+actual frame reader. Run it from the repository root with a C++20 compiler and
+ESPHome installed in the active Python environment.
+
+```sh
+esphome_include=$(python -c 'from pathlib import Path; import esphome; print(Path(esphome.__file__).resolve().parent.parent)')
+test_dir=$(mktemp -d)
+c++ -std=c++20 -I. -isystem "$esphome_include" tests/geni_frame_test.cpp -o "$test_dir/geni-test"
+"$test_dir/geni-test"
+```
 
 ## Documentation
 
