@@ -31,7 +31,14 @@ Do not add catch-all public session notes.
 
 ## Execution Boundaries
 
-Do not compile, upload, flash, or monitor hardware without explicit user confirmation for that action.
+Bench units may be used autonomously against a simulated LC-231 while
+physically disconnected from any real controller. This includes config
+validation, compilation, OTA or serial flashing, monitoring, and testing.
+Verify the target and bench setup before flashing.
+
+For all other hardware, including units connected to a real LC-231, obtain
+explicit user confirmation for each compile, upload, flash, or monitoring
+action. If the connection status is uncertain, confirm it first.
 
 Config validation may be run only when requested or when the current task clearly calls for ESPHome config validation.
 
