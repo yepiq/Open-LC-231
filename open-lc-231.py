@@ -72,7 +72,7 @@ CONFIRMED_READ_OBJECTS = MappingProxyType(
         "5d0093": "mains-voltage status",
         "5d00d3": "pump 1 latched electrical values",
         "5d00d4": "pump 2 latched electrical values",
-        "570001": "cumulative system and individual pump energy",
+        "570001": "system and individual pump power and cumulative energy",
         "570045": "pump 1 live voltage, current, and power",
         "570047": "pump 1 live power factor",
         "570085": "pump 2 live voltage, current, and power",
@@ -1235,6 +1235,7 @@ def decode_object_data(object_id: str, data: bytes) -> dict[str, Any] | None:
 
     if normalized_id == "570001" and len(data) == 38:
         joules = [struct.unpack_from(">d", data, i)[0] for i in (0, 18, 30)]
+        watts = [finite_float(struct.unpack_from(">f", data, i)[0]) for i in (8, 14, 26)]
         # Match the finite range of ESPHome's float32 kWh sensor state.
         max_kwh = float.fromhex("0x1.fffffep+127")
         valid = all(math.isfinite(x) and x >= 0 and x / 3_600_000 <= max_kwh for x in joules)
@@ -1248,9 +1249,10 @@ def decode_object_data(object_id: str, data: bytes) -> dict[str, Any] | None:
             "system_energy_kwh": joules[0] / 3_600_000 if balanced else None,
             "pump_1_energy_kwh": joules[1] / 3_600_000 if balanced else None,
             "pump_2_energy_kwh": joules[2] / 3_600_000 if balanced else None,
-            "power_watts_candidate": [
-                finite_float(struct.unpack_from(">f", data, i)[0]) for i in (8, 14, 26)
-            ],
+            "system_power_watts": watts[0],
+            "pump_1_power_watts": watts[1],
+            "pump_2_power_watts": watts[2],
+            "power_watts_candidate": watts,  # Keep the original list for existing dump readers.
             "field_08_17_hex": data[8:18].hex(),
             "pump_count_candidate": int.from_bytes(data[12:14], "big"),
             "field_26_29_hex": data[26:30].hex(),

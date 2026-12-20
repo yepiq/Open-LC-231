@@ -113,6 +113,36 @@ class ObservationTests(unittest.TestCase):
                     self.assertIsNone(result["energy"][key + "_energy_kwh"])
                 json.dumps(result, allow_nan=False)
 
+    def test_power_channels_and_energy_are_independent(self):
+        for one, two in ((0, 0), (1050, 0), (0, 1225), (1050, 1225)):
+            with self.subTest(one=one, two=two):
+                data = struct.pack(">dfHfdfd", 300, one + two, 2, one, 100, two, 200)
+                values = decode("570001", data)
+                self.assertEqual(values["system_power_watts"], one + two)
+                self.assertEqual(values["pump_1_power_watts"], one)
+                self.assertEqual(values["pump_2_power_watts"], two)
+                self.assertEqual(values["power_watts_candidate"], [one + two, one, two])
+                self.assertEqual(values["energy_joules"], [300, 100, 200])
+                self.assertEqual(values["pump_count_candidate"], 2)
+
+        data = struct.pack(">dfHfdfd", 0, 1050, 2, 1050, 100, float("nan"), 200)
+        values = decode("570001", data)
+        self.assertIsNone(values["system_energy_kwh"])
+        self.assertEqual(values["pump_1_power_watts"], 1050)
+        self.assertIsNone(values["pump_2_power_watts"])
+        json.dumps(values, allow_nan=False)
+
+    def test_level_status_preserves_independent_running_flags(self):
+        cases = ((0, 0x40, False), (1, 0x40, True), (5, 0, None), (5, 0x20, None))
+        for status, flags, above in cases:
+            with self.subTest(status=status, flags=flags):
+                data = struct.pack(">f6xBBx", 0.1, status, flags)
+                values = decode("5a0003", data)
+                self.assertEqual(values["field_10_u8"], status)
+                self.assertIs(values["water_above_stop_level"], above)
+                self.assertEqual(values["pump_1_running"], bool(flags & 0x20))
+                self.assertEqual(values["pump_2_running"], bool(flags & 0x40))
+
     def test_independent_weekday_and_season_checks(self):
         data = {
             "5e0064": bytes([1]) + bytes(9),

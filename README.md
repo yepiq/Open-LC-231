@@ -250,9 +250,12 @@ between phases.
 | `Raw` | Hexadecimal bytes for comparison with decoded readings | `Raw 570001 Energy` |
 
 The six-digit numbers identify objects in the [protocol reference](docs/protocol.md).
-Some hex records are fully understood, such as the DST schedule. Others
-combine known and uncertain fields. For example, `570001` contains three
-confirmed energy counters alongside three possible power readings.
+`Raw` describes how the receiver displays the bytes. For example,
+**Raw 570001 Energy** contains three energy counters, three power readings
+and a possible pump count. **Raw 5A0003 Level Status Flags** contains
+bytes 4–12, including the level status and both pump running flags.
+During startup, the level status can read `05`, which makes **Water Above
+Stop Level** temporarily unknown. The pump running flags remain available.
 Keep provisional readings out of control decisions.
 
 The receiver exposes the clock's weekday and season interpretations by
@@ -268,10 +271,15 @@ two pumps. Adding all three would count the same energy twice. These are
 new entities so that old temperature statistics stay separate. The three
 former temperature readings came from partial reads of these energy counters.
 
-**? System Power 570001**, **? Pump 1 Power 570001** and **? Pump 2 Power 570001**
-may report watts. While live power is positive, the receiver takes an
-extra sample at most once every ten seconds. **Run Power Evidence** retains
-the most recent comparison. Allow for changes between sequential reads.
+**System Power (Energy Record)**, **Pump 1 Power (Energy Record)** and
+**Pump 2 Power (Energy Record)** report active power in watts. The controller
+returns all three in one read of `570001` alongside the cumulative energy
+counters. For faster updates use **System Power**, **Pump 1 Live Power**
+and **Pump 2 Live Power**.
+While live power is positive, the receiver requests an extra `570001`
+sample at most once every ten seconds. **Run Power Evidence** retains
+the latest comparison even after the pumps stop. Sequential reads can
+differ slightly as the load changes.
 
 The receiver tests the relationships described in the
 [protocol reference](docs/protocol.md) using normal read-only polling.

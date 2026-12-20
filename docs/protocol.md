@@ -579,7 +579,7 @@ signature.
 | `5d0093` | `0x0314` | 3 | 13 | **Confirmed** for mains code 3 | Mains-voltage status |
 | `5d00d3` | `0x0311` | 3 | 12 | **Confirmed** | Pump 1 last-run electrical values |
 | `5d00d4` | `0x0311` | 3 | 12 | **Confirmed** | Pump 2 last-run electrical values |
-| `570001` | `0x00E8` | 1 | 38 | Energy **Confirmed**, power and count **Hypotheses** | Cumulative system and pump energy |
+| `570001` | `0x00E8` | 1 | 38 | Power and energy **Confirmed**, pump count **Hypothesis** | System and pump power and cumulative energy |
 | `570045` | `0x0100` | 2 | 41 | Some fields **Confirmed**; remainder **Unknown** | Pump 1 live electrical values |
 | `570047` | `0x0268` | 1 | 8 | One field **Confirmed**; remainder **Unknown** | Pump 1 live power factor |
 | `570085` | `0x0100` | 2 | 41 | Some fields **Confirmed**; remainder **Unknown** | Pump 2 live electrical values |
@@ -613,10 +613,28 @@ selection; it does not define or imply a BLE control operation.
 offset  size  type     meaning                         status
 0       4     float32  water level, metres             Confirmed
 4       6     bytes    unidentified                    Unknown
-10      1     u8       water above pump stop level     Confirmed as boolean 0/1
+10      1     u8       level status                    Partially Confirmed
 11      1     bits     pump running flags              Partially Confirmed
 12      1     u8       unidentified                    Unknown
 ```
+
+The receiver's **Raw 5A0003 Level Status Flags** contains bytes 4–12.
+Offsets 10 and 11 are the seventh and eighth bytes of that diagnostic.
+
+| Offset 10 | Observed condition | Water Above Stop Level |
+| --- | --- | --- |
+| `00` | Water no longer above the stop level | False |
+| `01` | Water above the stop level | True |
+| `05` | Transient near startup of either pump | Unknown |
+
+The meanings of `00` and `01` are **Confirmed**. Both clients preserve the
+raw value and report an unknown above-stop state for other values. At startup,
+offsets 10 and 11 have appeared as `05 00` before the Pump 2 running flag
+and as `05 20` with the Pump 1 running flag already set.
+Interpreting bit `0x01` as the above-stop condition in `05` remains a
+**Hypothesis**.
+The meaning of the extra bit `0x04` is **Unknown**. Decode the running
+flags independently.
 
 Confirmed flags at offset 11:
 
@@ -793,7 +811,10 @@ offset  size  type     meaning                   status
 
 Current and power become zero when the corresponding pump is stopped.
 Voltage can remain present. Each pump's `!` Electrical Extras diagnostic
-concatenates bytes 4–7 and 16–40 in that order.
+concatenates bytes 4–7 and 16–40 in that order. In 1,587 valid electrical
+records including 119 with nonzero motor power, all six unidentified
+float slots contained `ffc00000` (IEEE-754 NaN) and the last five bytes
+were `0200000000`. Preserve these bytes. Their meanings remain **Unknown**.
 
 ### `570047` and `570087`: Live Power Factor
 
@@ -805,7 +826,8 @@ offset  size  type     meaning            status
 4       4     bytes    unidentified       Unknown
 ```
 
-The trailing bytes have the value `7fffffff` in available samples.
+The trailing bytes were `7fffffff` in all 1,291 sampled records,
+including 100 with nonzero power factor.
 Their meaning is **Unknown**. With the observed three-phase connection,
 93 of 97 nonzero power-factor samples taken within 0.5 seconds of the
 electrical reading give `3 × V_LN × I × power_factor` within 2% of reported
@@ -822,38 +844,53 @@ offset  size  type     meaning
 8       4     float32  last-run active power, W
 ```
 
-These values refresh for a pump operating cycle and remain available after the
-pump stops. They are not maxima: the retained endpoint can be lower than
-values observed earlier in the same run. The controller's precise sampling or
-aggregation method is **Unknown**. They are not a substitute for the live
-`5700xx` objects.
+These values can change while a pump is running and again when it stops.
+The retained power can be lower than both the peak live reading and
+the value reported here during the run. The controller's precise sampling
+or aggregation method is **Unknown**. Use `570045` and `570085` for live watts.
 
-### `570001`: Cumulative Energy
+### `570001`: Power and Cumulative Energy
+
+The receiver calls this the **Energy Record**. A single read of data ID
+`0x57`, SubID `0x0001` returns the controller's active power and
+cumulative energy for the system and each pump. The receiver also
+calculates **System Power** from separate, more frequent motor reads.
 
 ```text
 offset  size  type     meaning                            status
 0       8     float64  system energy, joules              Confirmed
-8       4     float32  system power, W                    Hypothesis
+8       4     float32  system power, W                    Confirmed
 12      2     u16      pump count                         Hypothesis
-14      4     float32  Pump 1 power, W                    Hypothesis
+14      4     float32  Pump 1 power, W                    Confirmed
 18      8     float64  Pump 1 energy, joules              Confirmed
-26      4     float32  Pump 2 power, W                    Hypothesis
+26      4     float32  Pump 2 power, W                    Confirmed
 30      8     float64  Pump 2 energy, joules              Confirmed
 ```
 
+The three power fields read zero at idle. In 27 samples with Pump 1 running
+alone and 18 with Pump 2 running alone, system watts equaled the running
+pump's watts exactly and the idle pump read zero. Each reading was within
+17.5 W of the preceding motor reading at `570045` or `570085` offset 12.
+The reads were less than one second apart. Simultaneous operation of both
+pumps remains unverified for this record.
+
 Read all eight bytes of each counter. The pump fields are unaligned.
 Divide by 3,600,000 for kWh. System energy agrees with Grundfos GO to
-three decimal places and equals the sum of the two pump readings. During
-single-pump operation the system and running pump increase by the same
-amount, consistent with power integrated over the run time. The `u16` at
-offset 12 is 2 on a two-pump installation. The [single-pump ALPHA HWR example](https://github.com/eman/esphome-alpha-hwr/blob/main/tests/test_telemetry_service.cpp)
+three decimal places and equals the sum of the two pump readings. In
+each single-pump run, system and running pump joules increased equally
+while the idle pump counter stayed constant. Trapezoidal integration of
+live motor watts sampled about every two seconds agreed with the counter
+increase to within 0.3% for Pump 1 and 0.8% for Pump 2. These differences
+apply to the two measured runs. On this installation the motor
+powers fall on 4.375 W steps and the energy readings on 4.375 J steps.
+The internal accumulation interval is unknown.
+
+The pump count remains a **Hypothesis**. The `u16` at offset 12 stayed at 2
+both at idle and with either pump running alone on a two-pump installation.
+The [single-pump ALPHA HWR example](https://github.com/eman/esphome-alpha-hwr/blob/main/tests/test_telemetry_service.cpp)
 has the same type and version, a count of one and twelve fewer bytes.
 The [related decoder](https://github.com/eman/esphome-alpha-hwr/blob/main/components/alpha_hwr/telemetry_decoder.cpp)
-places system watts at offset 8. The repeated 12-byte structure suggests
-per-pump watts at offsets 14 and 26. The interpretation needs nonzero
-samples alongside live motor power. On this installation the motor powers
-fall on 4.375 W steps and the energy readings on 4.375 J steps. The internal
-accumulation interval is unknown.
+places system watts at offset 8.
 
 Both clients check that all three counters are finite, nonnegative and
 representable as `float32` kWh. They compare the sum in binary64 joules,
@@ -1324,7 +1361,7 @@ These object IDs are not part of the confirmed decoded surface.
 | --- | --- | --- |
 | `560003` | Type `0x0102`, version 1, two bytes | **Unknown.** |
 | `580019` | Type `0x010A`, version 2, ten bytes, five `u16` fields | **Hypothesis** — fault summary. |
-| `5d0096` | Type `0x03B0`, version 1, 24 bytes; six float-shaped fields | **Unknown.** |
+| `5d0096` | Type `0x03B0`, version 1, 24 bytes, six float-shaped fields | **Unknown.** All 600 samples contained only zeros, including 81 within one second of a nonzero motor power reading. |
 | `570043`, `570083` | Type `0x00FC`, version 1, five bytes; includes an unavailable-float candidate | **Unknown.** |
 | `5d0041`, `5d0044` | Types `0x00F9` and `0x00FA`, version 1, 7 and 18 bytes | **Hypothesis** — per-pump service intervals as described below. |
 | `5d0091` | Type `0x018F`, version 1, four bytes `7fffffff` | **Unknown/unavailable.** |
@@ -1371,7 +1408,7 @@ BLE interpretation.
 | Modbus register(s) | Measurement | BLE object and byte offset |
 | --- | --- | --- |
 | 00301 | System water level | `5a0003` +0 |
-| 00308–09 | System power | `570001` +8 candidate. Sum live motor watts for monitoring. |
+| 00308–09 | System power | `570001` +8, watts |
 | 00310–11 | System energy | `570001` +0, joules |
 | 00313 | System energy today | Unmapped |
 | 00329–30 | Power-on time | `5d0000` +4, seconds |
@@ -1379,7 +1416,7 @@ BLE interpretation.
 | 00418 / 00468 | Current | `570045` / `570085` +8 |
 | 00419 / 00469 | Latest current | `5d00d3` / `5d00d4` +0 |
 | 00420 / 00470 | Voltage | `570045` / `570085` +0 |
-| 00431–32 / 00481–82 | Pump power | `570045` / `570085` +12 |
+| 00431–32 / 00481–82 | Pump power | `570045` / `570085` +12, also `570001` +14 / +26 |
 | 00433–34 / 00483–84 | Pump energy | `570001` +18 / +30, joules |
 | 00435 / 00485 | Power factor | `570047` / `570087` +0 |
 

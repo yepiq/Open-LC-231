@@ -716,7 +716,7 @@ void GrundfosLC231Component::decode_object_(uint32_t object_id, const uint8_t *d
         this->publish_text_(RUN_POWER_EVIDENCE, summary);
         this->run_power_sample_.reset();
       }
-      // These provisional fields are independent of the cumulative counters.
+      // Power readings remain usable even if the cumulative counters disagree.
       for (uint8_t channel = 0; channel < 3; ++channel) {
         const float watts = read_f32_(data + (channel == 0 ? 8 : channel == 1 ? 14 : 26));
         auto *entity = channel == 0 ? this->sensors_[SYSTEM_POWER_CANDIDATE]

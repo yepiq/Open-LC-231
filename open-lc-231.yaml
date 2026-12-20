@@ -656,7 +656,7 @@ grundfos_lc231:
     device_id: lc231_controller
 
   system_power_candidate:
-    name: "? System Power 570001"
+    name: System Power (Energy Record)
     device_id: lc231_controller
 
   runtime_difference:
@@ -701,11 +701,11 @@ grundfos_lc231:
     disabled_by_default: true
 
   pump_1_power_candidate:
-    name: "? Pump 1 Power 570001"
+    name: Pump 1 Power (Energy Record)
     device_id: lc231_controller
 
   pump_2_power_candidate:
-    name: "? Pump 2 Power 570001"
+    name: Pump 2 Power (Energy Record)
     device_id: lc231_controller
 
   pump_1_average_cycle_duration:
