@@ -166,8 +166,8 @@ The receiver exposes two devices through one ESPHome integration.
   It contains both pumps, water level, electrical measurements, alarms,
   settings, event history and product information.
 
-The M5 also exposes BLE RSSI, its Bluetooth switch and five texts from the
-standard BLE Device Information Service.
+The M5 also exposes BLE RSSI and its Bluetooth switch. The two receivers
+use different sources for the [device information diagnostics](#product-and-pump-readings).
 
 The receiver sends one request at a time. Adjust the polling intervals using
 the substitutions in `lc231-common.yaml`.
@@ -177,7 +177,7 @@ the substitutions in `lc231-common.yaml`.
 | 2 seconds | 5 | Water level, pump states and live electrical measurements |
 | 30 seconds | 25 | Active conditions, pump modes and counters, energy, controller time, electrical readings, CIO1, terminal states and limit records |
 | 5 minutes | 7 | Panel and other settings, possible service times and history metadata |
-| Once per connection | 27 | Identification including two continuation reads, clock settings, input configuration, motor protection and other static settings |
+| Once per connection | 33 | Identification including two continuation reads, clock settings, input configuration, motor protection and other static settings |
 
 These are scheduling targets. Each receiver polls independently, averaging
 about 3.36 GENIbus requests per second between history scans while the pumps
@@ -273,6 +273,31 @@ and timestamp, and reconcile counts after outages. History can describe
 an earlier incident even when the live state is clear.
 
 ### Product and pump readings
+
+Both receivers retain the full **Product Type**, **Product Number**,
+**Application Software**, **Motor Control Software** and **BLE Software**
+strings from GENIbus.
+
+Both receivers also read **Board Name**, **Operating System**, **GENIpro
+Version**, **GSC Identifier**, **GBP Version** and **GENI Profile Version**
+once per connection. These diagnostics are enabled by default on the
+Grundfos LC-231 device. The Python dump includes the same six
+[Class 7 strings](docs/protocol.md#string-id-coverage).
+
+The following five diagnostics depend on the receiver.
+
+| Diagnostic | M5 BLE source | ESP-07 UART source |
+| --- | --- | --- |
+| Manufacturer | Device Information `2A29` | Fixed `Grundfos Holding A/S` after discovery |
+| Model Number | Device Information `2A24` | First 20 ASCII characters of Product Type |
+| Software Revision | Device Information `2A28` | Version after the eight-digit part number in BLE Software |
+| Hardware Revision | Device Information `2A27` | Unavailable |
+| Firmware Revision | Device Information `2A26` | Unavailable |
+
+The five M5 diagnostics in the table are disabled by default. The three UART
+diagnostics in the table reuse discovery and existing reads. They are
+enabled by default. The two derived values
+match one controller's [BLE identity strings](docs/protocol.md#device-information).
 
 The product header gives the GENI unit address, family, type and version,
 production year and week, and serial number. The serial number stays in

@@ -355,16 +355,22 @@ BUNDLE_OBJECT_IDS = (BUNDLE_HEAD_ID, *BUNDLE_CONTINUATION_IDS)
 # Empty and still-unknown strings are intentionally included in the dump.
 STRING_IDS = (
     (0x01, "product_type", "confirmed"),
+    (0x02, "board_name", "confirmed"),
+    (0x03, "operating_system", "confirmed"),
+    (0x05, "genipro_version", "confirmed"),
     (0x08, "product_number", "confirmed"),
     (0x09, "serial_number", "confirmed"),
     (0x0A, "production_code", "confirmed"),
     (0x0E, "field_0e", "unknown"),
     (0x11, "installation_name", "confirmed"),
     (0x14, "gsc_version", "hypothesis"),
+    (0x15, "gsc_identifier", "confirmed"),
     (0x32, "application_software", "confirmed"),
     (0x34, "motor_control_software", "confirmed"),
     (0x37, "field_37", "unknown"),
     (0x3A, "ble_software", "confirmed"),
+    (0x3C, "gbp_version", "confirmed"),
+    (0x3D, "geni_profile_version", "confirmed"),
     (0x61, "field_61", "unknown"),
     (0x65, "field_65", "unknown"),
 )
@@ -2188,7 +2194,9 @@ async def dump_strings(
             "value": value,
             "exchange": exchange_record,
         }
-        if response is not None and value is None:
+        if response is not None and response.apdu == bytes((STRING_CLASS, 0x81, string_id)):
+            row["decode_error"] = "unknown Class 0x07 string ID"
+        elif response is not None and value is None:
             row["decode_error"] = "invalid Class 0x07 string reply"
         document["strings"].append(row)
         print(f"07/{string_id:02x} {label} [{status}] = {value!r}")

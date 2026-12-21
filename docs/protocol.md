@@ -122,6 +122,25 @@ independent. The grouped discovery queries described later are also not a
 prerequisite for Class `0x0A` reads, and the Grundfos GO clock updates are not
 a communication handshake.
 
+### Device Information
+
+The BLE Device Information Service (`180A`) exposes five identity strings
+independently of the GENIbus service. On the observed LC-231, the Model
+Number (`2A24`) equals the first 20 ASCII characters of Class `07` string
+`01`. The Software Revision (`2A28`) equals the `V` and dotted version
+following eight decimal digits in string `3A` (BLE Software).
+
+The UART receiver uses these formatting rules for display and preserves
+the full GENIbus strings. Their applicability to other variants remains
+a **Hypothesis**.
+
+On this controller, none of the 256 [Class 7 IDs](#class-0x07-string-reads)
+returned an exact match for any of the five BLE values. String `0x13` was
+empty. The only occurrence of the manufacturer's name was the literal
+`grundfos no` in `0x06`. UART uses the constant `Grundfos Holding A/S`.
+GENIbus equivalents for Manufacturer (`2A29`), Hardware Revision (`2A27`)
+and Firmware Revision (`2A26`) remain **Unknown**.
+
 ### ATT Chunks and GENI Stream Reassembly
 
 **Confirmed**
@@ -285,7 +304,7 @@ Keep one outstanding logical request per link.
 5. only after accepting the reply, issue the next request.
 
 This serialization is required because ordinary Class `0x0A` replies do not
-repeat the requested object ID, Class `0x07` replies do not repeat the string
+repeat the requested object ID, successful Class `0x07` replies omit the string
 ID, and grouped replies do not repeat selector IDs. Timing alone is not a
 sufficient association rule. Unexpected but valid frames should remain
 unassociated rather than being decoded as the current request's response.
@@ -424,55 +443,82 @@ structurally separate from Class `0x0A` objects.
 
 **Confirmed**
 
-The request APDU is:
+The string GET uses this request APDU
 
 ```text
 07 01 <string_id>
 ```
 
-The reply APDU is:
+The successful string reply APDU is
 
 ```text
 07 <encoded_length> <utf8_bytes> 00
 ```
 
-`encoded_length` includes the terminating NUL byte. An empty string is encoded
-as `07 01 00`. The frame CRC and stream-reassembly rules are the same as for
-Class `0x0A` reads. BLE uses broadcast destination `0xFF`. On BLE, direct
-Class `0x07` reads remain **Unknown**. UART uses the discovered unit address
-and direct reads are confirmed for IDs `01`, `08`, `0a` and `32`.
+`encoded_length` counts bytes including the terminating NUL. The frame CRC
+and stream-reassembly rules are the same as for Class `0x0A` reads.
 
-Confirmed request vector for string ID `0x01`:
+| Reply APDU | Meaning |
+| --- | --- |
+| `07 01 00` | Successful read of an empty string |
+| `07 81 <string_id>` | Unknown data item. The low six bits of `81` give length 1. Check the echoed ID against the request. |
+
+Successful replies omit the ID. Keep one string request outstanding.
+After a timeout, a late reply can be mistaken for the next string.
+Reconnecting before continuing a string survey avoids this ambiguity.
+
+The BLE clients in this project use broadcast destination `0xFF`. Direct BLE
+reads to `0xE7` also returned byte-identical replies for IDs `01`, `08`, `09`,
+`11`, `32`, `34` and `3A`. UART uses the discovered unit address. Direct UART
+reads are confirmed for IDs `01`, `08`, `0A` and `32`.
+
+Confirmed BLE request vectors for string ID `0x01`
 
 ```text
-27 05 ff f8 07 01 01 54 4f
+broadcast   27 05 ff f8 07 01 01 54 4f
+direct      27 05 e7 f8 07 01 01 52 38
 ```
 
-Confirmed string IDs:
+### String ID coverage
+
+**Confirmed** on one LC-231 over BLE using broadcast GETs. Of the 256
+one-byte IDs, `0x00` through `0x67` returned 21 populated strings and 83
+empty strings. All IDs from `0x68` through `0xFF` returned the unknown-item
+reply. The table lists every populated ID. The clients normally request
+only a subset. Support on other firmware versions is **Unknown**.
 
 | String ID | Purpose | Status |
 | ---: | --- | --- |
 | `0x01` | Product type | **Confirmed** |
+| `0x02` | Board name | **Confirmed** on BLE as `RX651 Board`. Board revision **Unknown**. |
+| `0x03` | Operating system description | **Confirmed**. Identifies GF RTOS running under ThreadX. |
+| `0x04` | Date in `Mon DD YYYY` format | **Unknown** what the date represents |
+| `0x05` | GENIpro version | **Confirmed** by the `GENIpro V` prefix |
+| `0x06` | Literal `grundfos no` | **Unknown** |
+| `0x07` | Literal `extra info` | **Unknown** |
 | `0x08` | Product number | **Confirmed** |
 | `0x09` | Serial number | **Confirmed** |
 | `0x0A` | Production code | **Confirmed** |
 | `0x11` | Installation/system name | **Confirmed** |
-| `0x14` | GSC version identifier | Identifier **Confirmed**; exact version scope **Unknown** |
+| `0x14` | GSC version identifier | Identifier **Confirmed**. Exact version scope **Unknown**. |
+| `0x15` | GSC identifier | **Confirmed** prefix `48_2_GSC_` matches the unit family and type. File naming rules **Unknown**. |
 | `0x32` | Application software version | **Confirmed** |
 | `0x34` | Motor-control software version | **Confirmed** |
 | `0x3A` | BLE software version | **Confirmed** |
+| `0x3C` | GBP version | **Confirmed** prefix `GBP_V`. Scope **Unknown**. |
+| `0x3D` | GENI profile version | **Confirmed** prefix `GeniProfileV` |
+| `0x62`, `0x63` | Two 39-byte identifiers | **Confirmed** embedded product and serial numbers. Treat as private. |
+| `0x64` | 33-byte identifier | **Confirmed** match to product bundle field 4. Treat as private. |
 
-IDs `0x0E`, `0x37`, `0x61`, and `0x65` can return valid empty strings. Their
-purposes remain **Unknown**.
+In both `0x62` and `0x63`, bytes 0–7 match the product number, bytes 17–20
+match the production code and bytes 23–30 match the serial number. Offsets
+are zero-based and inclusive. The two values differ only within bytes 10–14
+on the observed unit. Their respective purposes remain **Unknown**.
 
 Grundfos uses GSC for a Standard Configuration data file. The `GSC_V...`
 shape identifies string `0x14` with that configuration system, but it is
 **Unknown** whether the version describes the file format, the applied
 configuration schema, or another GSC layer.
-
-The reply contains no string ID. Clients must therefore keep Class `0x07`
-reads serialized and associate each structurally valid reply with the one
-outstanding string request.
 
 ## Segmented Product-Identification Object
 
@@ -549,9 +595,19 @@ the 2000s for the four-digit year. Bytes 3–5 reproduce Class `0x02` selectors
 `0x94`–`0x96`. Render the serial as eight decimal digits including leading
 zeros to match string `0x09`.
 
-The length of each string includes its terminating NUL. The first three
-strings are product type, application software version and product number.
-The remaining string meanings are **Unknown**. Treat the bundle as private.
+The length of each string includes its terminating NUL. Treat the bundle
+as private. The following byte matches are **Confirmed** on one controller.
+Offsets exclude the NUL and start at zero. The meanings of fields 4–6
+remain **Unknown**.
+
+| Field | Matching Class `0x07` value |
+| ---: | --- |
+| 1 | `0x01` product type |
+| 2 | `0x32` application software version |
+| 3 | `0x08` product number |
+| 4 | Entire `0x64` string |
+| 5 | `0x62` bytes 10–14 |
+| 6 | `0x62` and `0x63` bytes 36–38, including a leading space |
 
 ## Grouped Data-Item Reads
 

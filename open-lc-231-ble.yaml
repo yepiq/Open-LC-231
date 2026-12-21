@@ -60,6 +60,7 @@ text_sensor:
     characteristic_uuid: 2A29
     update_interval: never
     entity_category: diagnostic
+    disabled_by_default: true
     filters:
       - lambda: |-
           if (x.empty() || x == id(lc231_manufacturer).state) return {};
@@ -74,6 +75,7 @@ text_sensor:
     characteristic_uuid: 2A24
     update_interval: never
     entity_category: diagnostic
+    disabled_by_default: true
     filters:
       - lambda: |-
           if (x.empty() || x == id(lc231_model_number).state) return {};
@@ -88,6 +90,7 @@ text_sensor:
     characteristic_uuid: 2A27
     update_interval: never
     entity_category: diagnostic
+    disabled_by_default: true
     filters:
       - lambda: |-
           if (x.empty() || x == id(lc231_hardware_revision).state) return {};
@@ -102,6 +105,7 @@ text_sensor:
     characteristic_uuid: 2A26
     update_interval: never
     entity_category: diagnostic
+    disabled_by_default: true
     filters:
       - lambda: |-
           if (x.empty() || x == id(lc231_firmware_revision).state) return {};
@@ -116,6 +120,7 @@ text_sensor:
     characteristic_uuid: 2A28
     update_interval: never
     entity_category: diagnostic
+    disabled_by_default: true
     filters:
       - lambda: |-
           if (x.empty() || x == id(lc231_software_revision).state) return {};

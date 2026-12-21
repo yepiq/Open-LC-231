@@ -13,7 +13,7 @@ esphome:
       relation: via
   project:
     name: yepiq.Open-LC-231
-    version: 0.5.0
+    version: 0.5.1
 
 external_components:
   - source:
@@ -800,6 +800,30 @@ grundfos_lc231:
 
   gsc_version:
     name: GSC Version
+    device_id: lc231_controller
+
+  board_name:
+    name: Board Name
+    device_id: lc231_controller
+
+  operating_system:
+    name: Operating System
+    device_id: lc231_controller
+
+  genipro_version:
+    name: GENIpro Version
+    device_id: lc231_controller
+
+  gsc_identifier:
+    name: GSC Identifier
+    device_id: lc231_controller
+
+  gbp_version:
+    name: GBP Version
+    device_id: lc231_controller
+
+  geni_profile_version:
+    name: GENI Profile Version
     device_id: lc231_controller
 
   controller_local_time:

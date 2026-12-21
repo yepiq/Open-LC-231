@@ -277,6 +277,7 @@ BINARY_SENSORS = {
     "dst_active": binary_sensor.binary_sensor_schema(entity_category=ENTITY_CATEGORY_DIAGNOSTIC),
 }
 
+# The order supplies the numeric indices in TextSensorIndex.
 TEXT_SENSORS = {
     "pump_1_control_selection": text_sensor.text_sensor_schema(),
     "pump_2_control_selection": text_sensor.text_sensor_schema(),
@@ -403,6 +404,17 @@ TEXT_SENSORS = {
     "event_page_7": text_sensor.text_sensor_schema(entity_category=ENTITY_CATEGORY_DIAGNOSTIC),
     "event_page_8": text_sensor.text_sensor_schema(entity_category=ENTITY_CATEGORY_DIAGNOSTIC),
     "run_power_evidence": text_sensor.text_sensor_schema(entity_category=ENTITY_CATEGORY_DIAGNOSTIC),
+    **{
+        key: text_sensor.text_sensor_schema(entity_category=ENTITY_CATEGORY_DIAGNOSTIC)
+        for key in (
+            "board_name",
+            "operating_system",
+            "genipro_version",
+            "gsc_identifier",
+            "gbp_version",
+            "geni_profile_version",
+        )
+    },
 }
 
 

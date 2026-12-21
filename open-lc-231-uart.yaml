@@ -27,3 +27,51 @@ uart:
 
 grundfos_lc231:
   uart_id: lc231_bus
+  connected:
+    on_press:
+      - text_sensor.template.publish:
+          id: lc231_manufacturer
+          state: "Grundfos Holding A/S"
+  product_type:
+    id: lc231_product_type
+  ble_software:
+    id: lc231_ble_software
+
+# These diagnostics reuse discovery and the existing Class 7 reads.
+text_sensor:
+  - platform: template
+    id: lc231_manufacturer
+    name: Manufacturer
+    device_id: lc231_controller
+    entity_category: diagnostic
+    update_interval: never
+
+  - platform: copy
+    id: lc231_model_number
+    name: Model Number
+    device_id: lc231_controller
+    entity_category: diagnostic
+    source_id: lc231_product_type
+    filters:
+      - lambda: |-
+          if (x.empty()) return {};
+          // The observed BLE model is the first 20 ASCII characters of Product Type.
+          if (x.size() > 20) x.resize(20);
+          for (unsigned char c : x)
+            if (c < 0x20 || c > 0x7E) return {};
+          return x;
+
+  - platform: copy
+    id: lc231_software_revision
+    name: Software Revision
+    device_id: lc231_controller
+    entity_category: diagnostic
+    source_id: lc231_ble_software
+    filters:
+      - lambda: |-
+          // BLE Software contains an eight-digit part number followed by V and the revision.
+          if (x.size() < 10 || x[8] != 'V' || x.find_first_not_of("0123456789") != 8)
+            return {};
+          if (x[9] == '.' || x.back() == '.' || x.find("..") != std::string::npos ||
+              x.find_first_not_of("0123456789.", 9) != std::string::npos) return {};
+          return x.substr(8);

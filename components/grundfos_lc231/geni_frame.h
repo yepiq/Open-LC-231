@@ -99,12 +99,14 @@ inline GeniRequest build_get(const RequestSpec &spec, GeniRoute route) {
   return request;
 }
 
-// Short Class 10 responses have either a negative GENI acknowledgement
-// naming the data ID or an acknowledged request with an object-level failure.
+// Unknown-item replies echo the string ID (Class 7) or data ID (Class 10).
 inline const char *negative_reply(std::span<const uint8_t> frame, const RequestSpec &request,
                                   GeniRoute route = BLE_ROUTE) {
-  if (request.kind == RequestKind::STRING || frame.size() != 9 || frame[0] != 0x24 ||
-      frame[2] != route.client || frame[3] != route.unit || frame[4] != 10)
+  if (frame.size() != 9 || frame[0] != 0x24 || frame[2] != route.client || frame[3] != route.unit)
+    return nullptr;
+  if (request.kind == RequestKind::STRING)
+    return frame[4] == 7 && frame[5] == 0x81 && frame[6] == request.id ? "Unknown string ID" : nullptr;
+  if (frame[4] != 10)
     return nullptr;
   if (frame[5] == 0x81 && frame[6] == (request.id >> 16))
     return "Unknown data item";

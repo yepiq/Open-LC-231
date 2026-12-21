@@ -83,6 +83,13 @@ static void check_routes() {
   assert(negative_reply(failure, level, wired));
   assert(!negative_reply(failure, level, BLE_ROUTE));
   assert(!negative_reply(failure, level, wired_route(0x20)));
+  const RequestSpec profile{RequestKind::STRING, 0x3D, -1, 0, -1};
+  const auto unsupported = packet({0x24, 0, 1, 0xE7, 7, 0x81, 0x3D});
+  assert(negative_reply(unsupported, profile, wired));
+  assert(!negative_reply(unsupported, profile, BLE_ROUTE));
+  assert(!negative_reply(unsupported, product, wired));
+  assert(!negative_reply(unsupported, level, wired));
+  assert(!match_reply(unsupported, profile, wired));
 }
 
 int main() {
@@ -128,6 +135,7 @@ int main() {
   assert(!match_reply(packet({0x24, 0, 0xF8, 0xE7, 7, 1, 'X'}), string_request));
   const auto empty = packet({0x24, 0, 0xF8, 0xE7, 7, 1, 0});
   assert(match_reply(empty, string_request).value().empty());
+  assert(!negative_reply(empty, string_request));
 
   GeniFrameReader reader;
   std::vector<Bytes> results;

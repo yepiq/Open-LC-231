@@ -284,6 +284,15 @@ void GrundfosLC231Component::decode_string_(uint8_t string_id, const uint8_t *da
     case 0x01:
       this->publish_text_(PRODUCT_TYPE, value);
       break;
+    case 0x02:
+      this->publish_text_(BOARD_NAME, value);
+      break;
+    case 0x03:
+      this->publish_text_(OPERATING_SYSTEM, value);
+      break;
+    case 0x05:
+      this->publish_text_(GENIPRO_VERSION, value);
+      break;
     case 0x08:
       this->publish_text_(PRODUCT_NUMBER, value);
       break;
@@ -304,6 +313,9 @@ void GrundfosLC231Component::decode_string_(uint8_t string_id, const uint8_t *da
     case 0x14:
       this->publish_text_(GSC_VERSION, value);
       break;
+    case 0x15:
+      this->publish_text_(GSC_IDENTIFIER, value);
+      break;
     case 0x32:
       this->publish_text_(APPLICATION_SOFTWARE, value);
       break;
@@ -312,6 +324,12 @@ void GrundfosLC231Component::decode_string_(uint8_t string_id, const uint8_t *da
       break;
     case 0x3A:
       this->publish_text_(BLE_SOFTWARE, value);
+      break;
+    case 0x3C:
+      this->publish_text_(GBP_VERSION, value);
+      break;
+    case 0x3D:
+      this->publish_text_(GENI_PROFILE_VERSION, value);
       break;
     default:
       break;

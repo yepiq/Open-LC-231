@@ -6,6 +6,15 @@
 using namespace esphome::grundfos_lc231;
 
 int main() {
+  // Identity strings run once per connection, never in the recurring batches.
+  for (uint32_t id : {0x02, 0x03, 0x05, 0x15, 0x3C, 0x3D}) {
+    auto matches = [id](const RequestSpec &r) { return r.kind == RequestKind::STRING && r.id == id; };
+    assert(std::ranges::count_if(SESSION_REQUESTS, matches) == 1);
+    assert(std::ranges::none_of(FAST_REQUESTS, matches));
+    assert(std::ranges::none_of(REGULAR_REQUESTS, matches));
+    assert(std::ranges::none_of(SLOW_REQUESTS, matches));
+  }
+
   PollSchedule polls;
   const uint32_t start = UINT32_MAX - 1000;
   polls.start(start);

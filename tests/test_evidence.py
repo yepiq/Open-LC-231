@@ -36,6 +36,34 @@ def exchange(payload, version=1):
 
 
 class ObservationTests(unittest.TestCase):
+    def test_controller_diagnostic_strings(self):
+        labels = {key: label for key, label, _ in client["STRING_IDS"]}
+        self.assertEqual(len(labels), len(client["STRING_IDS"]))
+        for key, label in {
+            0x02: "board_name",
+            0x03: "operating_system",
+            0x05: "genipro_version",
+            0x15: "gsc_identifier",
+            0x3C: "gbp_version",
+            0x3D: "geni_profile_version",
+        }.items():
+            with self.subTest(key=key):
+                self.assertEqual(labels[key], label)
+                raw = client["build_string_read"](key, destination=client["BROADCAST_ADDRESS"])
+                self.assertEqual(client["inspect_frame"](raw).apdu, bytes([7, 1, key]))
+
+    def test_string_acknowledgements(self):
+        def decode_reply(payload):
+            body = bytes([0xF8, 0xE7, 7]) + payload
+            raw = bytes([0x24, len(body)]) + body
+            frame = client["inspect_frame"](raw + client["crc16_ccitt"](raw[1:]).to_bytes(2, "big"))
+            return client["decode_string_reply"](frame)
+
+        self.assertEqual(decode_reply(b"\x03OK\x00"), "OK")
+        self.assertEqual(decode_reply(b"\x01\x00"), "")
+        self.assertIsNone(decode_reply(b"\x81\x68"))
+        self.assertIsNone(decode_reply(b"\x02OK"))
+
     def test_identification_header(self):
         header = struct.pack(">6BI", 231, 21, 33, 40, 4, 1, 1234567)
         bundle = header + struct.pack(">H100x", 100) + bytes(11)
