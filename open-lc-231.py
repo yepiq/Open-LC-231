@@ -1032,14 +1032,17 @@ def decode_object_data(object_id: str, data: bytes) -> dict[str, Any] | None:
     normalized_id = object_id.lower().replace(" ", "")
 
     if normalized_id == "5d0000" and len(data) == 12:
+        power_ups = int.from_bytes(data[0:4], "big")
         return {
-            "shared_controller_counter": int.from_bytes(data[0:4], "big"),
-            "controller_power_ups_candidate": int.from_bytes(data[0:4], "big"),
+            "controller_power_ups": power_ups,
+            "shared_controller_counter": power_ups,  # Legacy dump keys.
+            "controller_power_ups_candidate": power_ups,
             "total_on_time_seconds": int.from_bytes(data[4:8], "big"),
             "active_pumping_time_seconds": int.from_bytes(data[8:12], "big"),
         }
 
     if normalized_id in ("5d0001", "5d0002") and len(data) == 28:
+        power_ups = int.from_bytes(data[20:24], "big")
         return {
             "total_starts": int.from_bytes(data[0:4], "big"),
             "starts_latest_hour": int.from_bytes(data[4:6], "big"),
@@ -1051,8 +1054,9 @@ def decode_object_data(object_id: str, data: bytes) -> dict[str, Any] | None:
                 data[12:16], "big"
             ),
             "latest_runtime_seconds": int.from_bytes(data[16:20], "big"),
-            "shared_controller_counter": int.from_bytes(data[20:24], "big"),
-            "controller_power_ups_candidate": int.from_bytes(data[20:24], "big"),
+            "controller_power_ups": power_ups,
+            "shared_controller_counter": power_ups,
+            "controller_power_ups_candidate": power_ups,
             "controller_total_on_time_seconds": int.from_bytes(data[24:28], "big"),
         }
 
@@ -2557,8 +2561,10 @@ def collect_evidence(objects: Mapping[str, bytes]) -> dict[str, Any]:
         if counter is None or len(counter) != 28:
             continue
         starts, seconds = struct.unpack_from(">I4xI", counter)
+        power_ups = int.from_bytes(counter[20:24], "big")
         metrics = {
-            "controller_power_ups_candidate": int.from_bytes(counter[20:24], "big"),
+            "controller_power_ups": power_ups,
+            "controller_power_ups_candidate": power_ups,
             "mean_run_duration_s": seconds / starts if starts else None,
         }
         if checks.get("energy"):

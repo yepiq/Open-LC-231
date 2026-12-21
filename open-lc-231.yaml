@@ -193,7 +193,7 @@ grundfos_lc231:
     device_id: lc231_controller
 
   shared_counter:
-    name: "? Controller Power Ups"
+    name: Controller Power Ups
     device_id: lc231_controller
 
   rtc_byte_11:

@@ -225,6 +225,10 @@ The product header gives the GENI unit address, family, type and version,
 production year and week, and serial number. The serial number stays in
 the existing text entity to preserve every digit.
 
+**Controller Power Ups** counts controller power-ups. It advanced once
+across a verified power interruption and stayed unchanged when either pump
+started. Whether other reset types also increment it is unknown.
+
 **System Power** sums the two live motor readings. **Pump Runtime Difference**
 is Pump 1 lifetime minutes minus Pump 2 lifetime minutes. A small difference
 is consistent with runtime balancing, but the alternation rule is unknown.
@@ -301,7 +305,7 @@ The receiver tests the relationships described in the
 | `voltage` | Both phase-to-phase fields agree, with a √3 check for mains code 3 |
 | `CIO1`, `limit1`, `limit2` | Reported input configuration bytes against the configured CIO1 range and codes |
 | `motor1`, `motor2` | Each motor protection record against its longer counterpart |
-| `counter1`, `counter2` | Controller counter against its copy in each pump record |
+| `counter1`, `counter2` | Controller Power Ups against its copy in each pump record |
 | `service` | Both possible service intervals in hours against the corresponding values in minutes |
 
 Agreement supports a relationship without proving what the fields mean.

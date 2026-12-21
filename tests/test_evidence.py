@@ -76,6 +76,26 @@ class ObservationTests(unittest.TestCase):
         self.assertEqual(fault["fields_u16"], [1, 2, 3, 4, 5])
         self.assertEqual(fault["highest_priority_candidate"], 3)
 
+    def test_controller_power_ups_in_all_three_records(self):
+        count = 0x01020304
+        records = {
+            "5d0000": struct.pack(">III", count, 600, 60),
+            "5d0001": struct.pack(">I16xII", 7, count, 600),
+            "5d0002": struct.pack(">I16xII", 9, count, 600),
+        }
+        for key, data in records.items():
+            with self.subTest(key=key):
+                values = decode(key, data)
+                self.assertEqual(values["controller_power_ups"], count)
+                self.assertEqual(values["shared_controller_counter"], count)
+                self.assertEqual(values["controller_power_ups_candidate"], count)
+        report = evidence(records)
+        for pump in (1, 2):
+            self.assertTrue(report["checks"][f"counter{pump}"])
+            metrics = report["lifetime"][f"pump_{pump}"]
+            self.assertEqual(metrics["controller_power_ups"], count)
+            self.assertEqual(metrics["controller_power_ups_candidate"], count)
+
     def test_lifetime_metrics_and_voltage(self):
         records = {
             "570001": energy(),

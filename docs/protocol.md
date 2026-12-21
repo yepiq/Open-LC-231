@@ -571,9 +571,9 @@ signature.
 | `520c00` | `0x00F5` | 2 | 21 | Two measurements **Confirmed**; remainder **Unknown** | CIO1 analog level-input status |
 | `520c01`-`520c07` | `0x00D3` | 1 | 1 | Zero/inactive state **Confirmed** | Other terminal logic states |
 | `5a0003` | `0x0109` | 1 | 13 | Some fields **Confirmed**; remainder **Unknown** | Water level and pump state |
-| `5d0000` | `0x00F7` | 1 | 12 | Runtime **Confirmed**, power-ups **Hypothesis** | Controller runtime counters |
-| `5d0001` | `0x00F8` | 2 | 28 | All except power-ups **Confirmed** | Pump 1 aggregate counters |
-| `5d0002` | `0x00F8` | 2 | 28 | All except power-ups **Confirmed** | Pump 2 aggregate counters |
+| `5d0000` | `0x00F7` | 1 | 12 | **Confirmed** | Controller power-ups and runtime |
+| `5d0001` | `0x00F8` | 2 | 28 | **Confirmed** | Pump 1 aggregate counters |
+| `5d0002` | `0x00F8` | 2 | 28 | **Confirmed** | Pump 2 aggregate counters |
 | `5d0051` | `0x0160` | 1 | 12 | **Confirmed** | Pump 1 today/yesterday counters |
 | `5d0052` | `0x0160` | 1 | 12 | **Confirmed** | Pump 2 today/yesterday counters |
 | `5d0093` | `0x0314` | 3 | 13 | **Confirmed** for mains code 3 | Mains-voltage status |
@@ -709,19 +709,23 @@ remain **Unknown**.
 
 ```text
 offset  size  type  meaning                                      status
-0       4     u32   controller power-ups                         Hypothesis
+0       4     u32   controller power-ups                         Confirmed
 4       4     u32   controller total-on time, seconds             Confirmed
 8       4     u32   time with at least one pump running, seconds  Confirmed
 ```
 
-Offset 0 matches the `u32` at offset 20 in `5d0001` and `5d0002`.
-**Hypothesis** — this counts controller power-ups. It stays fixed as motor
-starts increase. The [ALPHA2 GO profile](https://github.com/83noit/grundfos-ble/blob/main/docs/protocol.md)
+Offset 0 advanced by one across a verified controller power interruption
+while the receiver stayed powered. It stayed constant through separate
+starts of both pumps. Whether a software reset also increments the count
+is **Unknown**. A change alone cannot establish the cause of a restart.
+
+Both pump records repeat the count at offset 20. The [ALPHA2 GO profile](https://github.com/83noit/grundfos-ble/blob/main/docs/protocol.md)
 and [SCALA1 notes](https://github.com/tatutsa888/gofree/blob/main/docs/protocol.md)
-identify the same offset in the 28-byte record as power-ups. A known supply
-interruption would distinguish physical power cycles from other resets.
-The three objects are read sequentially, so a change between reads could
-produce a transient difference.
+also identify this field as power-ups. The three objects are read
+sequentially, so a change between reads could produce a transient difference.
+
+The total-on time at offset 4 can decrease across a power interruption.
+The persistence interval is **Unknown**.
 
 Offset 8 counts elapsed wall-clock time during which one or both pumps run. It
 does not sum overlapping Pump 1 and Pump 2 runtimes.
@@ -777,7 +781,7 @@ offset  size  type  meaning                               status
 8       4     u32   lifetime runtime, seconds              Confirmed
 12      4     u32   runtime in latest 24 hours, seconds    Confirmed
 16      4     u32   latest runtime, seconds                Confirmed
-20      4     u32   controller power-ups                   Hypothesis, matches 5d0000 offset 0
+20      4     u32   controller power-ups                   Confirmed, matches 5d0000 offset 0
 24      4     u32   controller total-on time, seconds      Confirmed
 ```
 
