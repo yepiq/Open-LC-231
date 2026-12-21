@@ -1,0 +1,29 @@
+substitutions:
+  name: open-lc-231-uart
+  friendly_name: Open LC-231 UART
+
+packages:
+  - url: https://github.com/yepiq/esphome-lib.git
+    ref: main
+    refresh: 0s
+    files:
+      - packages/boards/espressif/esp07.yaml
+  - !include lc231-common.yaml
+
+# Reserve UART0 for the dedicated controller link. The ROM can still emit boot bytes.
+logger:
+  baud_rate: 0
+  level: INFO
+
+uart:
+  id: lc231_bus
+  tx_pin: GPIO1
+  rx_pin: GPIO3
+  baud_rate: 9600
+  data_bits: 8
+  parity: NONE
+  stop_bits: 1
+  rx_buffer_size: 512
+
+grundfos_lc231:
+  uart_id: lc231_bus

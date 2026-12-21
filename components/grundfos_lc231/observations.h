@@ -1,10 +1,10 @@
 #pragma once
 
 #include <array>
-#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <optional>
 #include <span>
@@ -26,8 +26,8 @@ inline std::optional<bool> active_condition(std::span<const uint8_t> data) {
   return std::nullopt;
 }
 
-inline bool valid_identification(std::span<const uint8_t> data) {
-  if (data.size() != 123 || data[0] != 0xE7 || data[1] > 99 || data[2] == 0 || data[2] > 53)
+inline bool valid_identification(std::span<const uint8_t> data, uint8_t address = 0xE7) {
+  if (data.size() != 123 || data[0] != address || data[1] > 99 || data[2] == 0 || data[2] > 53)
     return false;
   size_t offset = 10;
   for (int i = 0; i < 6; ++i) {
@@ -64,7 +64,10 @@ inline std::optional<Energy> decode_energy(std::span<const uint8_t> data) {
     uint64_t bits = 0;
     for (size_t i = 0; i < 8; ++i)
       bits = (bits << 8) | data[offset + i];
-    return std::bit_cast<double>(bits);
+    double decoded;
+    static_assert(sizeof(decoded) == sizeof(bits));
+    std::memcpy(&decoded, &bits, sizeof(decoded));
+    return decoded;
   };
   Energy energy{value(0), value(18), value(30)};
   for (auto joules : {energy.system_j, energy.pump_1_j, energy.pump_2_j}) {

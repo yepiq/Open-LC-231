@@ -1,6 +1,6 @@
-# LC-231 BLE Read Protocol
+# LC-231 GENIbus Read Protocol
 
-This document describes the Bluetooth transport, frame format, and known
+This document describes the Bluetooth and UART transports, frame format, and known
 read-only data objects of the Grundfos LC-231. It is intended to contain the
 information needed to implement an independent read client.
 
@@ -34,10 +34,9 @@ bytes and must not be silently discarded or guessed.
 ## Protocol Terminology
 
 GENIbus, short for Grundfos Electronics Network Intercommunications bus, is
-Grundfos's pump-data communication protocol. The vendor messages documented
-here use the same GENI framing conventions, transported inside BLE
-characteristic writes and notifications rather than over a wired bus. This
-document therefore calls each complete vendor message a GENI frame.
+Grundfos's pump-data communication protocol. The LC-231 carries GENI frames
+over BLE characteristic writes and notifications and over a dedicated UART
+on the internal CIM connector. Both use the same frame format and CRC.
 
 Within a GENI frame, the application protocol data unit (APDU) is the
 application-level payload after the destination and source addresses.
@@ -147,6 +146,79 @@ frame, and continue parsing any remaining bytes. Length and CRC validation are
 still mandatory after reassembly; finding a plausible start byte is not enough
 to accept a frame.
 
+## UART Transport
+
+### Connector and signaling
+
+**Confirmed on one LC-231.** The internal CIM slot carries a full-duplex
+serial link at 9600 baud, 8 data bits, no parity and 1 stop bit. The diagram
+shows the project numbering when looking into the controller connector
+with the locating screw on the left.
+
+```text
+          10   8   6   4   2
+           9   7   5   3   1
+```
+
+| LC pin | Function at the controller | ESP-07 Serial WiFi v1.0 carrier |
+| --- | --- | --- |
+| 5 | Receive | TX, UART0 GPIO1 |
+| 7 | Transmit | RX, UART0 GPIO3 |
+| 10 | Signal reference | GND |
+| 2 | Approximately 5 V observed | Carrier supply input |
+
+These are functional observations on the carrier. The bare ESP-07 has
+different supply requirements. The electrical ratings, isolation, available
+current and 5 V tolerance of the LC input are **Unknown**. The carrier TX
+idled near 4.94 V and the unconnected LC input near 3.3 V. Successful reads
+do not establish long-term electrical compatibility. The remaining pins
+are unnecessary for the observed reads and their roles are **Unknown**.
+The firmware disables serial logging, but the ESP8266 ROM can still send
+boot bytes on TX.
+
+### Discovery and direct reads
+
+The UART client assumes one controller on a dedicated link. Use master
+address `01`. After startup drain incoming bytes and send this connection
+request to `fe`, including the two CRC bytes.
+
+```text
+27 0e fe 01 00 02 02 03 04 02 2e 2f 02 02 94 95 a2 aa
+```
+
+The [GENIbus specification, section 3.4, figure 7](https://cdck-file-uploads-us1.s3.dualstack.us-west-2.amazonaws.com/inductiveautomation/original/3X/6/d/6d6007fbb21331ffcea0c7d7c61949cf4fd30af4.pdf#page=9)
+describes a 3–43 ms reply delay and suppression of discovery replies for
+20 seconds after an individually addressed poll. The ESPHome client waits
+2 seconds after setup and 100 ms of RX silence, allows 1 second for discovery
+and retries after 21 seconds. These are client timings. The specification
+does not define the electrical interface of the LC-231 slot.
+
+Accept an 18-byte reply with a valid CRC and this shape. Each placeholder
+occupies one byte except the two-byte CRC.
+
+```text
+24 0e 01 <unit> 00 02 <buffer> <mode> 04 02 <unit> <group> 02 02 30 02 <crc>
+```
+
+Both unit bytes must agree. The client accepts unit addresses `20`–`e7` and
+requires family `30` (48 decimal) and type `02`. Only address `e7` is confirmed
+on an LC-231. Send subsequent GETs to the discovered unit. Two confirmed
+requests for unit `e7` are shown below.
+
+```text
+Product type             27 05 e7 01 07 01 01 3e 02
+Water level, pump states 27 07 e7 01 0a 03 5a 00 03 39 c0
+```
+
+**Confirmed** on UART are discovery, direct product reads, level and pump
+state, active conditions and a complete event history scan. Direct reads
+also work while a BLE client polls the same controller. The UART receiver
+uses the common object map and polling schedule. Field interpretations
+and compatibility limits below apply to the observed controller. A successful
+scan does not establish every field's meaning or behavior during faults.
+
+## Shared GENI Frames
+
 ### Frame Format
 
 **Confirmed**
@@ -175,9 +247,12 @@ Confirmed read-request addressing:
 
 | Direction | Destination | Source | Status |
 | --- | --- | --- | --- |
-| client to controller | `0xE7` | `0xF8` | **Confirmed**, preferred for direct reads |
-| client to controller | `0xFF` | `0xF8` | **Confirmed**, broadcast destination also answers reads |
-| controller to client | `0xF8` | `0xE7` | **Confirmed** |
+| BLE direct request | `0xE7` | `0xF8` | **Confirmed** |
+| BLE broadcast request | `0xFF` | `0xF8` | **Confirmed** |
+| BLE reply | `0xF8` | `0xE7` | **Confirmed** |
+| UART discovery | `0xFE` | `0x01` | **Confirmed** |
+| UART direct request | discovered unit | `0x01` | **Confirmed** for `0xE7` |
+| UART reply | `0x01` | discovered unit | **Confirmed** for `0xE7` |
 
 ### CRC
 
@@ -199,15 +274,14 @@ For a complete frame, the CRC input is `frame[1:-2]`.
 
 **Confirmed**
 
-The safest common transaction model is one outstanding logical request per BLE
-connection:
+Keep one outstanding logical request per link.
 
 1. discard or separately log complete, unassociated frames already waiting in
    the receive queue;
-2. write one complete request, using consecutive ATT chunks when necessary;
+2. write one complete request, using consecutive ATT chunks if needed on BLE;
 3. wait for a complete reply frame;
-4. require reply start `0x24`, destination `0xF8`, source `0xE7`, a valid CRC,
-   and the expected APDU class and structural shape;
+4. require reply start `0x24`, the destination and source for that link,
+   a valid CRC and the expected APDU class and structural shape;
 5. only after accepting the reply, issue the next request.
 
 This serialization is required because ordinary Class `0x0A` replies do not
@@ -216,12 +290,13 @@ ID, and grouped replies do not repeat selector IDs. Timing alone is not a
 sufficient association rule. Unexpected but valid frames should remain
 unassociated rather than being decoded as the current request's response.
 
-The minimum required pacing between completed ordinary exchanges is
-**Unknown**. The segmented identification sequence below is the exception:
-its continuation requests are sent immediately after their preceding replies,
-and no unrelated request may be inserted.
+The ESPHome receiver allows two seconds for a reply and normally waits
+50 ms after a successful exchange. Identification continuations take
+priority with no added delay on BLE and 5 ms on UART. After three
+unanswered requests it re-establishes the link. A recognized negative
+acknowledgement counts as a reply.
 
-### Minimal Read-Client Algorithm
+### Minimal BLE Read-Client Algorithm
 
 The following is sufficient for ordinary mapped object reads:
 
@@ -316,7 +391,7 @@ bundle below declares its full size in the first reply.
 The reply does not repeat the requested object ID. A client must therefore:
 
 1. send only one object request at a time;
-2. accept only a valid reply frame from source `0xE7` to destination `0xF8`;
+2. require the controller source and client destination for the active link;
 3. validate frame length and CRC;
 4. match the expected object type, version, and data length before decoding.
 
@@ -363,8 +438,9 @@ The reply APDU is:
 
 `encoded_length` includes the terminating NUL byte. An empty string is encoded
 as `07 01 00`. The frame CRC and stream-reassembly rules are the same as for
-Class `0x0A` reads. The confirmed requests use broadcast destination `0xFF`;
-use of service destination `0xE7` for Class `0x07` is **Unknown**.
+Class `0x0A` reads. BLE uses broadcast destination `0xFF`. On BLE, direct
+Class `0x07` reads remain **Unknown**. UART uses the discovered unit address
+and direct reads are confirmed for IDs `01`, `08`, `0a` and `32`.
 
 Confirmed request vector for string ID `0x01`:
 
@@ -409,7 +485,8 @@ declared data length of 123 bytes. It uses this three-request sequence:
 590011  second continuation chunk
 ```
 
-Complete confirmed request vectors are:
+The confirmed BLE request vectors follow. UART addresses all three requests
+to the discovered unit and recalculates the CRC with source `01`.
 
 ```text
 head, broadcast destination:       27 07 ff f8 0a 03 59 00 0f dc 94
@@ -576,9 +653,9 @@ signature.
 | `5d0002` | `0x00F8` | 2 | 28 | **Confirmed** | Pump 2 aggregate counters |
 | `5d0051` | `0x0160` | 1 | 12 | **Confirmed** | Pump 1 today/yesterday counters |
 | `5d0052` | `0x0160` | 1 | 12 | **Confirmed** | Pump 2 today/yesterday counters |
-| `5d0093` | `0x0314` | 3 | 13 | **Confirmed** for mains code 3 | Mains-voltage status |
-| `5d00d3` | `0x0311` | 3 | 12 | **Confirmed** | Pump 1 last-run electrical values |
-| `5d00d4` | `0x0311` | 3 | 12 | **Confirmed** | Pump 2 last-run electrical values |
+| `5d0093` | `0x0114` | 3 | 13 | **Confirmed** for mains code 3 | Mains-voltage status |
+| `5d00d3` | `0x0111` | 3 | 12 | **Confirmed** | Pump 1 last-run electrical values |
+| `5d00d4` | `0x0111` | 3 | 12 | **Confirmed** | Pump 2 last-run electrical values |
 | `570001` | `0x00E8` | 1 | 38 | Power and energy **Confirmed**, pump count **Hypothesis** | System and pump power and cumulative energy |
 | `570045` | `0x0100` | 2 | 41 | Some fields **Confirmed**; remainder **Unknown** | Pump 1 live electrical values |
 | `570047` | `0x0268` | 1 | 8 | One field **Confirmed**; remainder **Unknown** | Pump 1 live power factor |

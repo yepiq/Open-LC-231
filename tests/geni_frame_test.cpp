@@ -1,4 +1,5 @@
 // Host test. Use ESPHome's headers and synthetic packets only.
+#include "components/grundfos_lc231/geni_discovery.h"
 #include "components/grundfos_lc231/geni_frame.h"
 
 #include <cassert>
@@ -15,7 +16,78 @@ static Bytes packet(Bytes bytes) {
   return bytes;
 }
 
+static void check_discovery() {
+  assert(valid_geni_frame(DISCOVERY_REQUEST));
+  Bytes response{0x24, 0, 1, 0x20, 0, 2, 1, 0, 4, 2, 0x20, 0, 2, 2, 48, 2};
+  assert(discovery_address(packet(response)) == 0x20);
+  assert(!discovery_address(DISCOVERY_REQUEST));
+  auto corrupt = packet(response);
+  corrupt.back() ^= 1;
+  assert(!discovery_address(corrupt));
+  for (size_t i : {0, 2, 3, 4, 5, 8, 9, 10, 12, 13, 14, 15}) {
+    auto other = response;
+    other[i] ^= 1;
+    assert(!discovery_address(packet(other)));
+  }
+  for (uint8_t invalid : {0x01, 0x1F, 0xE8, 0xFF}) {
+    response[3] = response[10] = invalid;
+    assert(!discovery_address(packet(response)));
+  }
+
+  GeniDiscovery discovery;
+  using Action = GeniDiscovery::Action;
+  // Startup spans millis() rollover and a burst of noise just before discovery.
+  constexpr uint32_t boot = UINT32_MAX - 1000;
+  discovery.start(boot);
+  assert(!discovery.accepting(boot));
+  assert(discovery.next(boot + 1999) == Action::WAIT);
+  discovery.received(boot + 1999);
+  assert(discovery.next(boot + 2098) == Action::WAIT);
+  assert(discovery.next(boot + 2099) == Action::SEND);
+  assert(discovery.accepting(boot + 3098));
+  assert(!discovery.accepting(boot + 3099));
+  assert(discovery.next(boot + 3099) == Action::TIMEOUT);
+  assert(discovery.next(boot + 24098) == Action::WAIT);
+  assert(discovery.next(boot + 24099) == Action::SEND);
+  discovery.start(boot + 25000, true);
+  assert(!discovery.accepting(boot + 25000));
+  assert(discovery.next(boot + 45999) == Action::WAIT);
+  assert(discovery.next(boot + 46000) == Action::SEND);
+}
+
+static void check_routes() {
+  auto get = [](RequestSpec spec, GeniRoute route) {
+    const auto request = build_get(spec, route);
+    return Bytes(request.bytes.begin(), request.bytes.begin() + request.size);
+  };
+  const RequestSpec product{RequestKind::STRING, 1, -1, 0, -1};
+  const RequestSpec identification{RequestKind::IDENTIFICATION, 0x59000F, 0, 0, 46};
+  const RequestSpec level{RequestKind::OBJECT, 0x5A0003, 1, 0x0901, 13};
+  const auto wired = wired_route(0xE7);
+  assert(get(product, BLE_ROUTE) == Bytes({0x27, 5, 0xFF, 0xF8, 7, 1, 1, 0x54, 0x4F}));
+  assert(get(product, wired) == Bytes({0x27, 5, 0xE7, 1, 7, 1, 1, 0x3E, 2}));
+  assert(get(level, wired) == Bytes({0x27, 7, 0xE7, 1, 10, 3, 0x5A, 0, 3, 0x39, 0xC0}));
+  assert(get({RequestKind::OBJECT, 0x5D0001, 0, 0, -1}, BLE_ROUTE) ==
+         Bytes({0x27, 7, 0xE7, 0xF8, 10, 3, 0x5D, 0, 1, 0x45, 0x4C}));
+  assert(get(identification, BLE_ROUTE)[2] == 0xFF);
+  assert(get({RequestKind::IDENTIFICATION, 0x590010, 0, 0, 52}, BLE_ROUTE)[2] == 0xE7);
+  for (auto spec : {product, identification, level}) {
+    auto request = get(spec, wired_route(0x20));
+    assert(request[2] == 0x20 && request[3] == 1 && valid_geni_frame(request));
+  }
+  const auto reply = packet({0x24, 0, 1, 0xE7, 7, 2, 'A', 0});
+  assert(match_reply(reply, product, wired));
+  assert(!match_reply(reply, product, BLE_ROUTE));
+  assert(!match_reply(reply, product, wired_route(0x20)));
+  const auto failure = packet({0x24, 0, 1, 0xE7, 10, 1, 4});
+  assert(negative_reply(failure, level, wired));
+  assert(!negative_reply(failure, level, BLE_ROUTE));
+  assert(!negative_reply(failure, level, wired_route(0x20)));
+}
+
 int main() {
+  check_discovery();
+  check_routes();
   // Independent CRC vectors from docs/protocol.md.
   assert(valid_geni_frame(Bytes{0x27, 5, 0xFF, 0xF8, 7, 1, 1, 0x54, 0x4F}));
   assert(valid_geni_frame(Bytes{0x27, 7, 0xE7, 0xF8, 10, 3, 0x5D, 0, 1, 0x45, 0x4C}));

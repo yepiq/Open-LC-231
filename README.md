@@ -1,10 +1,11 @@
 # Open LC-231
 
-Open LC-231 is an independent, early-stage effort to understand the Bluetooth interface of the Grundfos LC 231 level controller and make its monitoring data available to open-source systems.
+Open LC-231 is an independent project that makes monitoring data from the
+Grundfos LC 231 level controller available over Bluetooth or a wired UART.
 
 The project is working toward:
 
-- a documented LC 231 BLE/GENI protocol;
+- documented GENIbus reads over BLE and the internal CIM connector;
 - a reusable read-only Python client;
 - an ESPHome integration for local monitoring;
 - control support only if the protocol and safety behavior can be established with sufficient evidence.
@@ -15,7 +16,8 @@ This project is not affiliated with or endorsed by Grundfos.
 
 Known today:
 
-- The controller exposes a Grundfos vendor BLE characteristic carrying GENI-like frames.
+- The controller exchanges GENI frames over a vendor BLE characteristic and
+  over its internal CIM connector at 9600 baud, 8N1.
 - The frame structure, length field, addressing, and CRC are understood.
 - Several read-only data objects have been identified for controller runtime,
   water level, pump counters, pump runtime, mains voltage, live and last-run
@@ -52,7 +54,7 @@ Still unknown or incomplete:
 
 ## Python Dump Client
 
-The repository includes one standalone Python client. It discovers an LC 231,
+The standalone Python client uses BLE. It discovers an LC 231,
 requests pairing, enables notifications before sending requests, and performs
 a serialized read-only dump of:
 
@@ -105,45 +107,67 @@ terminal descriptors (`520400` through `520407`) with their expected order.
 
 ## ESPHome
 
-[`open-lc-231.yaml`](open-lc-231.yaml) is a complete example for the M5Stack
-PoESP32. It requires ESPHome 2026.12.0 or newer for the variable-length GENI
+Choose the configuration for your receiver. Both use the same read-only
+[GENIbus component](components/grundfos_lc231) and share the polling intervals
+and controller entities in [`lc231-common.yaml`](lc231-common.yaml).
+
+| Configuration | Receiver | Controller link | Required secrets |
+| --- | --- | --- | --- |
+| [`open-lc-231-ble.yaml`](open-lc-231-ble.yaml) | M5Stack PoESP32, Ethernet | Bluetooth LE | `grundfos_mac_address` |
+| [`open-lc-231-uart.yaml`](open-lc-231-uart.yaml) | ESP-07, Wi-Fi | Internal CIM UART | `wifi_ssid`, `wifi_password` |
+
+Both require ESPHome 2026.12.0 or newer for the variable-length GENI
 frame reader. If you use Home Assistant,
 [upgrade to 2026.9.0 or newer](https://esphome.io/blog/2026/12/16/esphome-2026-12/)
 before updating the receiver to preserve entity associations.
 
-Copy the placeholder secrets file, replace the MAC address, and validate the
-configuration from the repository root:
+Create `secrets.yaml` from [the example](secrets.example.yaml) if needed,
+fill in the relevant keys and run the matching command from the repository root.
 
 ```sh
-cp secrets.example.yaml secrets.yaml
-esphome config open-lc-231.yaml
+esphome compile open-lc-231-ble.yaml
+esphome compile open-lc-231-uart.yaml
 ```
+
+The BLE receiver keeps the node name `open-lc-231`. The UART receiver uses
+`open-lc-231-uart`. UART0 is dedicated to GENIbus. The UART build disables
+serial logging and provides no TCP serial bridge. See the [connector and
+signaling notes](docs/protocol.md#uart-transport) for pin orientation and
+electrical limitations.
 
 ### Devices and readings
 
 The receiver exposes two devices through one ESPHome integration.
 
-- **Open LC-231** contains the receiver's network, firmware, Bluetooth and
-  protocol diagnostics. Its optional diagnostic entities include BLE RSSI,
+- **Open LC-231** or **Open LC-231 UART** contains the receiver's network,
+  firmware and protocol diagnostics. Its optional diagnostic entities include
   reconnections since boot, reply timeouts and the age of the last successful
   water-level and pump-state poll. It reports that age every 10 seconds
   while polling and every five minutes during a prolonged disconnect.
 - **Grundfos LC-231** is the physical controller reached via the receiver.
   It contains both pumps, water level, electrical measurements, alarms,
-  settings, event history and product information, including the standard BLE
-  Device Information Service.
+  settings, event history and product information.
+
+The M5 also exposes BLE RSSI, its Bluetooth switch and five texts from the
+standard BLE Device Information Service.
 
 The receiver sends one request at a time. Adjust the polling intervals using
-the substitutions at the top of the example.
+the substitutions in `lc231-common.yaml`.
 
-| Default interval | Readings |
-| --- | --- |
-| 2 seconds | Water level, pump states and live electrical measurements |
-| 30 seconds | Active conditions, pump modes and counters, energy, controller time, electrical readings, CIO1, terminal states and limit records |
-| 5 minutes | Panel and other settings, possible service times and history metadata. Scan all 40 slots after connecting and when the latest ID or count changes. |
-| Once per connection | Identification, clock settings, input configuration, motor protection and other static settings |
+| Default interval | GETs per batch | Readings |
+| --- | ---: | --- |
+| 2 seconds | 5 | Water level, pump states and live electrical measurements |
+| 30 seconds | 25 | Active conditions, pump modes and counters, energy, controller time, electrical readings, CIO1, terminal states and limit records |
+| 5 minutes | 7 | Panel and other settings, possible service times and history metadata |
+| Once per connection | 27 | Identification including two continuation reads, clock settings, input configuration, motor protection and other static settings |
 
-Live polling continues between history reads. A timed-out request clears
+These are scheduling targets. Each receiver polls independently, averaging
+about 3.36 GENIbus requests per second between history scans while the pumps
+are idle. After connection and when the latest event ID or count changes,
+the receiver reads all 40 history slots and rechecks the metadata. Live
+polling continues between history reads.
+
+A timed-out request clears
 the affected live readings. A disconnect clears all live readings, including
 operating modes, active alarm and warning codes and controller local time.
 Counters, settings and previously read event history remain available.
@@ -157,6 +181,14 @@ For smaller changes, the example also passes a level sample every 30
 seconds and a voltage sample per pump every 60 seconds. Missing values
 and the first fresh samples after recovery pass immediately. The filters
 do not apply to pump running flags, power, energy or alarm states.
+
+### UART discovery and recovery
+
+The ESP-07 waits two seconds after setup and requires 100 ms of receive
+silence before discovery. It allows one second for a valid LC-231 reply.
+After a missed discovery or three consecutive unanswered polls it waits
+21 seconds before trying discovery again. A negative acknowledgement
+counts as an answer. The receiver resumes polling at the discovered address.
 
 ### Bluetooth recovery
 
@@ -180,7 +212,7 @@ accumulate locally and report changes at most once per minute.
 ### Monitoring and alarm recovery
 
 **LC-231 Monitoring Available** on the receiver requires fresh water level,
-alarm and warning readings. The BLE connection alone cannot establish
+alarm and warning readings. A connection alone cannot establish
 this. A failed read or disconnect invalidates the affected readings.
 If polling stalls, each reading expires after twice its polling interval
 plus five seconds (9 seconds for level and 65 seconds for conditions by
@@ -214,7 +246,10 @@ scan establishes a baseline without announcing old events.
   like a reset. Missing events cannot be reconstructed.
 
 The receiver saves counters and read and publication positions in ESPHome
-preferences per controller address. Writes are buffered and the API does
+preferences keyed by BLE address on the M5 or GENIbus unit address on
+the ESP-07. Two controllers can share a GENIbus address, so a replacement
+at the same address can inherit the previous history checkpoint.
+Writes are buffered and the API does
 not acknowledge automation delivery. Deduplicate by controller, event ID
 and timestamp, and reconcile counts after outages. History can describe
 an earlier incident even when the live state is clear.
@@ -309,13 +344,14 @@ The receiver tests the relationships described in the
 | `service` | Both possible service intervals in hours against the corresponding values in minutes |
 
 Agreement supports a relationship without proving what the fields mean.
-The summaries survive BLE reconnects and reset when the receiver reboots.
+The summaries survive link reconnects and reset when the receiver reboots.
 Enable the relevant raw diagnostics in Home Assistant if you want to retain
 their history. Retention depends on your recorder settings.
 
 ### Using Grundfos GO
 
-The controller accepts one BLE connection at a time. Turn **LC-231 BLE Client**
+The UART receiver leaves Bluetooth available. The controller accepts one BLE
+connection at a time. On the M5, turn **LC-231 BLE Client**
 off and wait for **LC-231 Connected** to turn off before opening Grundfos GO.
 Disconnect the app, then turn the switch on. The receiver reconnects when it
 sees the controller advertising. If needed, briefly press the controller's
@@ -326,7 +362,7 @@ configuration. Ethernet stays connected. The switch cannot change pump operation
 
 ### Optional boot diagnostics
 
-Boot log replay is off by default. To enable it in the standalone example,
+Boot log replay is off by default. To enable it in the BLE configuration,
 set `lc231_boot_log_replay: true` under `substitutions`. For a remote package,
 place `secrets.yaml` beside your local YAML and use this configuration.
 
@@ -341,7 +377,7 @@ packages:
     ref: main
     refresh: 0d
     files:
-      - open-lc-231.yaml
+      - open-lc-231-ble.yaml
 ```
 
 The `esphome-lib` boot log module reserves 2 KiB of RAM. Open the network logs
@@ -351,8 +387,9 @@ logs private because they can contain device identifiers.
 
 ### Offline tests
 
-The [frame reader test](tests/geni_frame_test.cpp) uses synthetic packets and
-ESPHome's frame reader. The [polling test](tests/geni_poll_test.cpp) checks
+The [frame reader test](tests/geni_frame_test.cpp) checks BLE and UART
+addressing, discovery timing, CRC and stream reassembly using synthetic
+packets. The [polling test](tests/geni_poll_test.cpp) checks
 request ordering, interrupted history scans and timer wraparound. The
 [observation tests](tests/observations_test.cpp) cover energy, calendar
 calculations and evidence retention. The [history tests](tests/history_test.cpp)
@@ -374,7 +411,7 @@ python -m unittest discover -s tests -v
 
 ## Documentation
 
-- [Protocol reference](docs/protocol.md): BLE transport, frame format, CRC,
+- [Protocol reference](docs/protocol.md) covers BLE and UART, frame format, CRC,
   discovery and pairing, transaction sequencing, object layouts, evidence
   labels, and source material.
 

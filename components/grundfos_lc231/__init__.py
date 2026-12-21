@@ -1,8 +1,9 @@
 import esphome.codegen as cg
-from esphome.components import binary_sensor, ble_client, esp32_ble, sensor, text_sensor
+from esphome.components import binary_sensor, ble_client, esp32_ble, sensor, text_sensor, uart
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_ID,
+    CONF_UART_ID,
     DEVICE_CLASS_CONNECTIVITY,
     DEVICE_CLASS_CURRENT,
     DEVICE_CLASS_DISTANCE,
@@ -28,12 +29,17 @@ from esphome.const import (
 )
 
 AUTO_LOAD = ["binary_sensor", "sensor", "text_sensor"]
-DEPENDENCIES = ["ble_client"]
 CODEOWNERS = ["@ngorchilov"]
 
 grundfos_lc231_ns = cg.esphome_ns.namespace("grundfos_lc231")
 GrundfosLC231Component = grundfos_lc231_ns.class_(
-    "GrundfosLC231Component", cg.Component, ble_client.BLEClientNode
+    "GrundfosLC231Component", cg.Component
+)
+GrundfosLC231BLE = grundfos_lc231_ns.class_(
+    "GrundfosLC231BLE", GrundfosLC231Component, ble_client.BLEClientNode
+)
+GrundfosLC231UART = grundfos_lc231_ns.class_(
+    "GrundfosLC231UART", GrundfosLC231Component, uart.UARTDevice
 )
 
 CONF_FAST_UPDATE_INTERVAL = "fast_update_interval"
@@ -402,8 +408,6 @@ TEXT_SENSORS = {
 
 schema = cv.Schema(
     {
-        cv.GenerateID(): cv.declare_id(GrundfosLC231Component),
-        cv.GenerateID(esp32_ble.CONF_BLE_ID): cv.use_id(esp32_ble.ESP32BLE),
         cv.Optional(CONF_FAST_UPDATE_INTERVAL, default="2s"):
             cv.positive_time_period_milliseconds,
         cv.Optional(CONF_REGULAR_UPDATE_INTERVAL, default="30s"):
@@ -411,7 +415,7 @@ schema = cv.Schema(
         cv.Optional(CONF_SLOW_UPDATE_INTERVAL, default="5min"):
             cv.positive_time_period_milliseconds,
     }
-).extend(cv.COMPONENT_SCHEMA).extend(ble_client.BLE_CLIENT_SCHEMA)
+).extend(cv.COMPONENT_SCHEMA)
 
 for key, value in BASE_SENSORS.items():
     schema = schema.extend({cv.Optional(key): value})
@@ -423,13 +427,46 @@ for key, value in BINARY_SENSORS.items():
 for key, value in TEXT_SENSORS.items():
     schema = schema.extend({cv.Optional(key): value})
 
-CONFIG_SCHEMA = cv.All(cv.require_esphome_version(2026, 12, 0), schema)
+# Retain automatic BLE client selection for existing configurations. An explicit
+# uart_id selects the serial bus and excludes every BLE-specific option.
+BLE_SCHEMA = schema.extend(ble_client.BLE_CLIENT_SCHEMA).extend(
+    {
+        cv.GenerateID(): cv.declare_id(GrundfosLC231BLE),
+        cv.GenerateID(esp32_ble.CONF_BLE_ID): cv.use_id(esp32_ble.ESP32BLE),
+    }
+)
+UART_SCHEMA = schema.extend(uart.UART_DEVICE_SCHEMA).extend(
+    {cv.GenerateID(): cv.declare_id(GrundfosLC231UART)}
+)
+
+
+def _select_transport(config):
+    if CONF_UART_ID in config:
+        return UART_SCHEMA(config)
+    return BLE_SCHEMA(config)
+
+
+CONFIG_SCHEMA = cv.All(cv.require_esphome_version(2026, 12, 0), _select_transport)
+
+
+def FINAL_VALIDATE_SCHEMA(config):
+    if CONF_UART_ID in config:
+        return uart.final_validate_device_schema(
+            "grundfos_lc231", baud_rate=9600, data_bits=8, parity="NONE",
+            stop_bits=1, require_rx=True, require_tx=True,
+        )(config)
+    return config
 
 
 async def to_code(config):
-    var = await ble_client.new_ble_node_component(config)
-    hub = await cg.get_variable(config[esp32_ble.CONF_BLE_ID])
-    esp32_ble.register_ble_status_event_handler(hub, var)
+    if CONF_UART_ID in config:
+        cg.add_define("USE_LC231_UART")
+        var = await uart.new_uart_component(config)
+    else:
+        cg.add_define("USE_LC231_BLE")
+        var = await ble_client.new_ble_node_component(config)
+        hub = await cg.get_variable(config[esp32_ble.CONF_BLE_ID])
+        esp32_ble.register_ble_status_event_handler(hub, var)
 
     cg.add(
         var.set_update_intervals(

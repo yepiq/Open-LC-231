@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -49,11 +50,61 @@ inline bool valid_geni_frame(std::span<const uint8_t> frame) {
          read_be16(frame.data() + frame.size() - 2) == geni_crc16(frame.data() + 1, frame.size() - 3);
 }
 
+// The link determines the sender and whether initial BLE identification reads
+// use the broadcast address. A wired client addresses the discovered unit.
+struct GeniRoute {
+  uint8_t client;
+  uint8_t unit;
+  bool broadcast_identification;
+  uint8_t continuation_delay_ms;
+};
+
+inline constexpr GeniRoute BLE_ROUTE{0xF8, 0xE7, true, 0};
+inline constexpr uint8_t WIRED_CLIENT = 0x01;
+inline constexpr GeniRoute wired_route(uint8_t unit) { return {WIRED_CLIENT, unit, false, 5}; }
+inline constexpr std::array<uint8_t, 18> DISCOVERY_REQUEST{
+    0x27, 0x0E, 0xFE, WIRED_CLIENT, 0x00, 0x02, 0x02, 0x03, 0x04, 0x02, 0x2E, 0x2F, 0x02, 0x02, 0x94, 0x95, 0xA2, 0xAA};
+
+// GENIbus section 3.4, Figure 7. Source and reported unit address must agree.
+// Accept only the family/type pair observed on the LC-231.
+inline std::optional<uint8_t> discovery_address(std::span<const uint8_t> frame) {
+  if (frame.size() != 18 || !valid_geni_frame(frame) || frame[0] != 0x24 || frame[2] != WIRED_CLIENT ||
+      frame[3] < 0x20 || frame[3] > 0xE7 || frame[4] != 0 || frame[5] != 2 || frame[8] != 4 ||
+      frame[9] != 2 || frame[10] != frame[3] || frame[12] != 2 || frame[13] != 2 || frame[14] != 48 || frame[15] != 2)
+    return std::nullopt;
+  return frame[3];
+}
+
+struct GeniRequest {
+  std::array<uint8_t, 11> bytes{};
+  size_t size;
+};
+
+inline GeniRequest build_get(const RequestSpec &spec, GeniRoute route) {
+  const bool string = spec.kind == RequestKind::STRING;
+  const bool broadcast = route.broadcast_identification && (string || spec.id == 0x59000F);
+  const uint8_t destination = broadcast ? 0xFF : route.unit;
+  GeniRequest request{};
+  auto &b = request.bytes;
+  if (string) {
+    b = {0x27, 5, destination, route.client, 7, 1, uint8_t(spec.id)};
+    request.size = 9;
+  } else {
+    b = {0x27, 7, destination, route.client, 10, 3, uint8_t(spec.id >> 16), uint8_t(spec.id >> 8), uint8_t(spec.id)};
+    request.size = 11;
+  }
+  const uint16_t crc = geni_crc16(b.data() + 1, request.size - 3);
+  b[request.size - 2] = crc >> 8;
+  b[request.size - 1] = crc & 0xFF;
+  return request;
+}
+
 // Short Class 10 responses have either a negative GENI acknowledgement
 // naming the data ID or an acknowledged request with an object-level failure.
-inline const char *negative_reply(std::span<const uint8_t> frame, const RequestSpec &request) {
+inline const char *negative_reply(std::span<const uint8_t> frame, const RequestSpec &request,
+                                  GeniRoute route = BLE_ROUTE) {
   if (request.kind == RequestKind::STRING || frame.size() != 9 || frame[0] != 0x24 ||
-      frame[2] != 0xF8 || frame[3] != 0xE7 || frame[4] != 10)
+      frame[2] != route.client || frame[3] != route.unit || frame[4] != 10)
     return nullptr;
   if (frame[5] == 0x81 && frame[6] == (request.id >> 16))
     return "Unknown data item";
@@ -65,8 +116,9 @@ inline const char *negative_reply(std::span<const uint8_t> frame, const RequestS
 }
 
 // A complete, CRC-checked frame may belong to another exchange. Replies do not echo the requested ID.
-inline std::optional<std::span<const uint8_t>> match_reply(std::span<const uint8_t> frame, const RequestSpec &request) {
-  if (frame.size() < 8 || frame[0] != 0x24 || frame[2] != 0xF8 || frame[3] != 0xE7)
+inline std::optional<std::span<const uint8_t>> match_reply(std::span<const uint8_t> frame, const RequestSpec &request,
+                                                           GeniRoute route = BLE_ROUTE) {
+  if (frame.size() < 8 || frame[0] != 0x24 || frame[2] != route.client || frame[3] != route.unit)
     return std::nullopt;
 
   if (request.kind == RequestKind::STRING) {

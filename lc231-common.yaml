@@ -1,11 +1,7 @@
 substitutions:
-  name: open-lc-231
-  friendly_name: Open LC-231
-  grundfos_mac_address: !secret grundfos_mac_address
   lc231_fast_update_interval: 2s
   lc231_regular_update_interval: 30s
   lc231_slow_update_interval: 5min
-  lc231_boot_log_replay: false
   esphome_requirements:
     - source: grundfos_lc231.LengthFrameReader
       version: 2026.12.0
@@ -19,31 +15,10 @@ esphome:
     name: yepiq.Open-LC-231
     version: 0.1.0
 
-packages:
-  - url: https://github.com/yepiq/esphome-lib.git
-    ref: main
-    refresh: 0s
-    files:
-      - path: devices/m5stack-poesp32.yaml
-        vars:
-          esp32_advanced:
-            sram1_as_iram: true
-  - ${ 'github://yepiq/esphome-lib/packages/modules/boot-log-replay.yaml@main' if lc231_boot_log_replay else {} }
-
 external_components:
   - source:
       type: local
       path: components
-
-logger:
-  level: DEBUG
-
-esp32_ble_tracker:
-
-ble_client:
-  - mac_address: ${grundfos_mac_address}
-    id: ble_client_id
-    auto_connect: true
 
 api:
   on_client_synced:
@@ -58,21 +33,12 @@ api:
 # Entity names group tentative readings (?), unknown fields (!) and hex records (Raw).
 grundfos_lc231:
   id: lc231
-  ble_client_id: ble_client_id
   fast_update_interval: ${lc231_fast_update_interval}
   regular_update_interval: ${lc231_regular_update_interval}
   slow_update_interval: ${lc231_slow_update_interval}
 
   connected:
     name: LC-231 Connected
-    on_press:
-      - component.update: lc231_rssi
-      - component.resume:
-          id: lc231_rssi
-          update_interval: 60s
-    on_release:
-      - component.suspend: lc231_rssi
-      - lambda: id(lc231_rssi).publish_state(NAN);
 
   protocol_status:
     name: LC-231 Protocol Status
@@ -875,98 +841,3 @@ grundfos_lc231:
   clock_record_5e0004_raw:
     name: "! Setting 5E0004"
     device_id: lc231_controller
-
-sensor:
-  - platform: ble_client
-    type: rssi
-    id: lc231_rssi
-    name: LC-231 BLE RSSI
-    ble_client_id: ble_client_id
-    update_interval: never
-    entity_category: diagnostic
-    disabled_by_default: true
-
-# Device Information is static. Ignore ESPHome's empty value on GATT
-# close and repeated reads of the same value during reconnection.
-text_sensor:
-  - platform: ble_client
-    id: lc231_manufacturer
-    name: Manufacturer
-    device_id: lc231_controller
-    ble_client_id: ble_client_id
-    service_uuid: 180A
-    characteristic_uuid: 2A29
-    update_interval: never
-    entity_category: diagnostic
-    filters:
-      - lambda: |-
-          if (x.empty() || x == id(lc231_manufacturer).state) return {};
-          return x;
-
-  - platform: ble_client
-    id: lc231_model_number
-    name: Model Number
-    device_id: lc231_controller
-    ble_client_id: ble_client_id
-    service_uuid: 180A
-    characteristic_uuid: 2A24
-    update_interval: never
-    entity_category: diagnostic
-    filters:
-      - lambda: |-
-          if (x.empty() || x == id(lc231_model_number).state) return {};
-          return x;
-
-  - platform: ble_client
-    id: lc231_hardware_revision
-    name: Hardware Revision
-    device_id: lc231_controller
-    ble_client_id: ble_client_id
-    service_uuid: 180A
-    characteristic_uuid: 2A27
-    update_interval: never
-    entity_category: diagnostic
-    filters:
-      - lambda: |-
-          if (x.empty() || x == id(lc231_hardware_revision).state) return {};
-          return x;
-
-  - platform: ble_client
-    id: lc231_firmware_revision
-    name: Firmware Revision
-    device_id: lc231_controller
-    ble_client_id: ble_client_id
-    service_uuid: 180A
-    characteristic_uuid: 2A26
-    update_interval: never
-    entity_category: diagnostic
-    filters:
-      - lambda: |-
-          if (x.empty() || x == id(lc231_firmware_revision).state) return {};
-          return x;
-
-  - platform: ble_client
-    id: lc231_software_revision
-    name: Software Revision
-    device_id: lc231_controller
-    ble_client_id: ble_client_id
-    service_uuid: 180A
-    characteristic_uuid: 2A28
-    update_interval: never
-    entity_category: diagnostic
-    filters:
-      - lambda: |-
-          if (x.empty() || x == id(lc231_software_revision).state) return {};
-          return x;
-
-switch:
-  # Keep the existing entity name for automations. This controls the receiver's BLE radio.
-  - platform: ble
-    type: enabled
-    name: LC-231 BLE Client
-    restore_mode: ALWAYS_ON
-    on_turn_off:
-      # Start closing the active link before Bluedroid waits for it during shutdown.
-      - lambda: |-
-          if (id(ble_client_id).connected())
-            id(ble_client_id).disconnect();

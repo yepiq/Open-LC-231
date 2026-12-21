@@ -10,7 +10,8 @@ This repository is preparing a public, sanitized reverse-engineered LC-231 clien
 - `open-lc-231.py`: standalone read-only Python dump client.
 - `pyproject.toml`: Python requirement, Bleak dependency, and command-line
   entry point.
-- `open-lc-231.yaml`: read-only ESPHome integration.
+- `open-lc-231-ble.yaml` and `open-lc-231-uart.yaml` are the read-only
+  ESPHome entry points. Both include `lc231-common.yaml`.
 - `secrets.example.yaml`: placeholder-only local configuration example.
 
 Do not track real device MACs, local IPs, raw Bluetooth captures, generated logs, Home Assistant details, private screenshots, virtual environments, or ESPHome build output.

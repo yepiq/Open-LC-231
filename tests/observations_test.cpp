@@ -1,5 +1,6 @@
 #include "components/grundfos_lc231/observations.h"
 
+#include <bit>
 #include <cassert>
 #include <string_view>
 
@@ -18,6 +19,10 @@ int main() {
   bundle[2] = 52;
   bundle[11] = 100;
   assert(valid_identification(bundle));
+  assert(!valid_identification(bundle, 0x20));
+  bundle[0] = 0x20;
+  assert(valid_identification(bundle, 0x20));
+  bundle[0] = 0xE7;
   bundle[11] = 101;
   assert(!valid_identification(bundle));
   assert(!valid_identification(std::span(bundle).first(122)));

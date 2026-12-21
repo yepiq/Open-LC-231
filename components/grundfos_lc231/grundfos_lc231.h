@@ -8,19 +8,12 @@
 #include "geni_poll.h"
 #include "observations.h"
 #include "history.h"
-#include "link_recovery.h"
 #include "esphome/core/preferences.h"
 
 #include "esphome/components/binary_sensor/binary_sensor.h"
-#include "esphome/components/ble_client/ble_client.h"
 #include "esphome/components/sensor/sensor.h"
 #include "esphome/components/text_sensor/text_sensor.h"
 #include "esphome/core/component.h"
-
-#ifdef USE_ESP32
-#include <esp_gap_ble_api.h>
-#include <esp_gattc_api.h>
-#endif
 
 namespace esphome::grundfos_lc231 {
 
@@ -204,20 +197,12 @@ enum TextSensorIndex : uint8_t {
   TEXT_SENSOR_COUNT,
 };
 
-class GrundfosLC231Component : public Component, public ble_client::BLEClientNode {
+class GrundfosLC231Component : public Component {
  public:
   void setup() override;
   void set_ha_synced(bool synced) { this->ha_synced_ = synced; }
   void loop() override;
   void dump_config() override;
-  void ble_before_disabled_event_handler();
-
-#ifdef USE_ESP32
-  void gattc_event_handler(esp_gattc_cb_event_t event, esp_gatt_if_t gattc_if,
-                           esp_ble_gattc_cb_param_t *param) override;
-  void gap_event_handler(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t *param) override;
-#endif
-
   void set_update_intervals(uint32_t fast, uint32_t regular, uint32_t slow) {
     this->polls_.set_intervals(fast, regular, slow);
   }
@@ -240,18 +225,26 @@ class GrundfosLC231Component : public Component, public ble_client::BLEClientNod
   }
 
  protected:
+  explicit GrundfosLC231Component(GeniRoute route) : route_(route) {}
+  virtual bool service_transport_(uint32_t now) = 0;
+  virtual bool write_frame_(std::span<uint8_t> frame) = 0;
+  virtual void fail_link_(const std::string &message) = 0;
+  virtual void reset_transport_() = 0;
+  virtual bool recovering_() const { return false; }
+  virtual void monitoring_restored_() {}
+  virtual void handle_handshake_(std::span<const uint8_t> frame) {}
+
+  void load_checkpoint_(uint32_t key);
   void reset_connection_state_();
   void become_ready_();
   void send_request_(const RequestSpec &request_spec);
   void invalidate_readings_(uint32_t object_id);
   void fail_request_(const std::string &message, bool received_reply = false);
-  void fail_link_(const std::string &message);
-  void link_lost_();
   void publish_error_counts_(uint32_t now);
   void finish_request_();
   void record_error_(const std::string &message);
 
-  void feed_notification_(const uint8_t *data, size_t length);
+  void feed_bytes_(const uint8_t *data, size_t length);
   bool handle_frame_(std::span<const uint8_t> frame);
   void decode_string_(uint8_t string_id, const uint8_t *data, size_t length);
   void decode_object_(uint32_t object_id, const uint8_t *data, size_t length);
@@ -309,33 +302,20 @@ class GrundfosLC231Component : public Component, public ble_client::BLEClientNod
   std::array<binary_sensor::BinarySensor *, BINARY_SENSOR_COUNT> binary_sensors_{};
   std::array<text_sensor::TextSensor *, TEXT_SENSOR_COUNT> text_sensors_{};
 
+  GeniRoute route_;
   PollSchedule polls_;
   uint32_t next_request_at_{0};
   uint32_t request_deadline_{0};
-  uint32_t setup_deadline_{0};
   uint64_t last_poll_at_{0};
   uint32_t next_age_update_{0};
   uint32_t reply_timeouts_{0};
   uint32_t reconnections_{0};
-  LinkRecovery recovery_;
-  bool restarting_ble_{false};
-  bool discovering_{false};
   uint8_t unanswered_{0};
   bool errors_pending_{false};
   std::optional<uint32_t> last_error_report_;
   std::optional<uint32_t> last_error_status_;
 
-  uint16_t characteristic_handle_{0};
-  uint16_t cccd_handle_{0};
-#ifdef USE_ESP32
-  esp_gatt_write_type_t write_type_{ESP_GATT_WRITE_TYPE_NO_RSP};
-#endif
-  bool ble_disabled_{false};
   bool ever_ready_{false};
-  bool setup_pending_{false};
-  bool subscribed_{false};
-  bool notification_registration_pending_{false};
-  bool authenticated_{false};
   bool ready_{false};
   bool request_pending_{false};
   bool initial_event_scan_{true};
