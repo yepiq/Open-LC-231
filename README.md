@@ -121,6 +121,24 @@ frame reader. If you use Home Assistant,
 [upgrade to 2026.9.0 or newer](https://esphome.io/blog/2026/12/16/esphome-2026-12/)
 before updating the receiver to preserve entity associations.
 
+### Home Assistant ESPHome Device Builder
+
+Copy the matching stub into the device's YAML editor and add the required
+keys from the table above to the dashboard's `secrets.yaml`. Use a separate
+dashboard file for each receiver.
+
+- [M5Stack PoESP32 BLE stub](dashboard/open-lc-231-ble.yaml) keeps the node
+  name `open-lc-231`. For an existing M5, edit its entry in place.
+- [ESP-07 UART stub](dashboard/open-lc-231-uart.yaml) uses the node name
+  `open-lc-231-uart`.
+
+Both stubs use [remote packages](https://esphome.io/components/packages/#remotegit-packages)
+with `ref: main` and `refresh: 0d`. Device Builder checks GitHub for updates
+on each validation or build. Choose **Validate** to check the configuration
+and **Install** when you want to update the receiver.
+
+### Build from a local checkout
+
 Create `secrets.yaml` from [the example](secrets.example.yaml) if needed,
 fill in the relevant keys and run the matching command from the repository root.
 
@@ -362,23 +380,9 @@ configuration. Ethernet stays connected. The switch cannot change pump operation
 
 ### Optional boot diagnostics
 
-Boot log replay is off by default. To enable it in the BLE configuration,
-set `lc231_boot_log_replay: true` under `substitutions`. For a remote package,
-place `secrets.yaml` beside your local YAML and use this configuration.
-
-```yaml
-substitutions:
-  name: open-lc-231
-  friendly_name: Open LC-231
-  lc231_boot_log_replay: true
-
-packages:
-  - url: https://github.com/yepiq/Open-LC-231
-    ref: main
-    refresh: 0d
-    files:
-      - open-lc-231-ble.yaml
-```
+Boot log replay is off by default. To enable it, set
+`lc231_boot_log_replay: true` under `substitutions` in the
+[BLE dashboard stub](dashboard/open-lc-231-ble.yaml) or the local BLE configuration.
 
 The `esphome-lib` boot log module reserves 2 KiB of RAM. Open the network logs
 and press **Replay Boot Logs** to see saved warnings and errors. The first

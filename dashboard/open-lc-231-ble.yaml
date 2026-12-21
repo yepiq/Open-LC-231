@@ -1,0 +1,16 @@
+# M5Stack PoESP32. Set grundfos_mac_address in the dashboard's secrets.yaml.
+substitutions:
+  name: open-lc-231
+  friendly_name: Open LC-231
+
+packages:
+  - url: https://github.com/yepiq/Open-LC-231
+    ref: main
+    refresh: 0d
+    files:
+      - open-lc-231-ble.yaml
+
+esp32:
+  framework:
+    advanced:
+      flash_chip: generic

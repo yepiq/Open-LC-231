@@ -1,0 +1,11 @@
+# ESP-07. Set wifi_ssid and wifi_password in the dashboard's secrets.yaml.
+substitutions:
+  name: open-lc-231-uart
+  friendly_name: Open LC-231 UART
+
+packages:
+  - url: https://github.com/yepiq/Open-LC-231
+    ref: main
+    refresh: 0d
+    files:
+      - open-lc-231-uart.yaml
